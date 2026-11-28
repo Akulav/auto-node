@@ -4,12 +4,31 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-11-29
+
+### Security
+
+- **Backups no longer contain the dashboard's session secret or password hash.** Anyone holding an exported or scheduled backup file could use the secret to sign in to the dashboard without the password. Restoring never needed them. (Backups still hold Cloudflare and GitHub tokens and certificate keys: keep them private.)
+- **Signing out ends that session for good.** A copied session cookie stops working too, not just the one in your browser. "Sign out everywhere" still signs out every device.
+- **The deploy webhook pauses addresses that keep sending wrong signatures** (20 in 10 minutes → 10 minutes), and reads at most 8 request bodies at once. A correct deploy secret still works during a pause.
+- **GitHub tokens only go to the repository's own server.** A rule planted in a website's `.git/config` can no longer redirect the token elsewhere, and git may only use https remotes. The "check access" step when connecting a repository now runs as the website user, like every other git command, instead of root.
+- **The public proxy drops more spoofable "who is the visitor" headers** (`X-Forwarded-Port`, `X-Client-IP`, `X-Original-URL`, `True-Client-IP` and similar) from visitors that don't come through Cloudflare or a local tunnel, removes headers a client lists in its `Connection` header, and refuses absolute-URL request targets (`GET http://other/…`) instead of passing them to websites.
+- **Website services are more locked down:** `ProtectHome=read-only`, `ProtectKernelTunables/Modules/Logs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `RestrictSUIDSGID`, `RestrictRealtime` and `LockPersonality` are added to every website's systemd unit (each website restarts once after updating, as with any unit change).
+- **Imported backups can't bring set-uid files or odd permissions** (`--no-same-permissions`), and every `tar` call reads or writes its archive through a pipe instead of a file name.
+- Stricter dashboard headers: `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`, and `object-src`/`base-uri`/`form-action` in the Content Security Policy. The proxy's own pages send `nosniff` and a no-script CSP.
+
 ### Changed
 
+- **Faster proxy:** kept-alive connections to websites (with a safe retry when a website closes an idle one), and a host table rebuilt only when settings change instead of scanning every website per request. ~6 % more requests per second on Node 26; more on Node 18, which otherwise opens a new connection per request.
+- **Less work when nobody is looking:** an open dashboard tab in the background stops live updates after 30 seconds and resumes when shown; the deploy log is fetched incrementally (a 300-line build: 3.3 KB → 0.2 KB per poll); CPU usage is read from `/proc/stat` and the core count/model only once.
+- **Activity log reads only what it shows:** the newest entries are read from the end of the file (7.5 MB log: 4.2 ms → 0.5 ms), and the hourly clean-up checks the first line before reading everything (12 ms → 0.3 ms when there is nothing to remove).
+- **The proxy's own pages** (nothing connected, starting up, back soon, password required) use the dashboard's colours and card style, in light and dark mode.
+- **Keyboard focus is clearly visible** (the focus ring was a 10 % tint of the accent colour).
 - **Deploy history keeps the last 3 deploys** per website (was 50). Older logs are removed on the next deploy.
 
 ### Fixed
 
+- **Opening a website while it deploys shows the progress again.** The log box stayed on "Working…" with no output, because it gave up before it was on screen.
 - **Rolling back to the oldest snapshot no longer empties the website.** The safety snapshot taken before a rollback could prune the very snapshot being restored, after the website folder had already been cleared.
 - Two rollbacks of the same website can no longer run at the same time.
 

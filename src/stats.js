@@ -10,7 +10,30 @@ let lastNetAt = Date.now();
 const history = [];
 const HISTORY = 90; // 3 minutes at 2s
 
+// Core count and model don't change while we run (a hot-plugged CPU shows up on the next restart).
+let info = null;
+const cpuInfo = () => (info ||= { cores: os.cpus().length, model: os.cpus()[0]?.model?.trim() || 'CPU' });
+
+/** Busy/idle jiffies from the first line of /proc/stat (one small read instead of os.cpus(), which also parses /proc/cpuinfo). */
+function procStatTimes() {
+  try {
+    const text = fs.readFileSync('/proc/stat', 'latin1');
+    const line = text.slice(0, text.indexOf('\n'));
+    const f = line.trim().split(/\s+/).slice(1).map(Number);
+    if (f.length < 4 || f.some((n) => !Number.isFinite(n))) return null;
+    // user nice system idle iowait irq softirq steal (guest time is already inside user/nice).
+    const total = f.slice(0, 8).reduce((a, b) => a + b, 0);
+    return { idle: f[3] + (f[4] || 0), total };
+  } catch {
+    return null;
+  }
+}
+
 function cpuTimes() {
+  if (isLinux) {
+    const t = procStatTimes();
+    if (t) return t;
+  }
   const cpus = os.cpus();
   let idle = 0;
   let total = 0;
@@ -95,7 +118,7 @@ export function sample() {
 
   return {
     time: t,
-    cpu: { percent: cpu, cores: os.cpus().length, model: os.cpus()[0]?.model?.trim() || 'CPU', load: os.loadavg() },
+    cpu: { percent: cpu, ...cpuInfo(), load: os.loadavg() },
     memory: mem,
     disk: root,
     sitesDisk: sites && root && sites.total !== root.total ? sites : null,

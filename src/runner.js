@@ -17,6 +17,8 @@ import * as rust from './rust.js';
 import { run, runOk, which, LineBuffer, isLinux } from './util.js';
 
 const nodeBinDir = path.dirname(process.execPath);
+// os.cpus() reads /proc/cpuinfo: far too much work to repeat for every status poll.
+const CPU_COUNT = (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length) || 1;
 export const unitName = (name) => `autonode-site-${name}.service`;
 const scriptPath = (name) => path.join(config.paths.runDir, `${name}.sh`);
 const envPath = (name) => path.join(config.paths.envDir, `${name}.env`);
@@ -109,6 +111,17 @@ TimeoutStopSec=15
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
+# Kernel knobs, other people's homes and set-uid tricks are off limits for websites.
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
 LimitNOFILE=65536
 ${memoryLine(site)}
 [Install]
@@ -168,7 +181,7 @@ WantedBy=multi-user.target
       if (Number.isFinite(cpuNs)) {
         if (prev && prev.cpuNs <= cpuNs) {
           const wall = Number(now - prev.at);
-          cpu = wall > 0 ? ((cpuNs - prev.cpuNs) / wall / os.cpus().length) * 100 : null;
+          cpu = wall > 0 ? ((cpuNs - prev.cpuNs) / wall / CPU_COUNT) * 100 : null;
         }
         this.prevCpu.set(name, { cpuNs, at: now });
       }

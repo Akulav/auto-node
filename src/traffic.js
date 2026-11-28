@@ -6,6 +6,7 @@
  *   • password          site.access = { enabled, username, salt, hash }  (HTTP Basic auth over HTTPS)
  */
 import crypto from 'node:crypto';
+import * as config from './config.js';
 import { allSites } from './sites.js';
 import { HttpError } from './util.js';
 
@@ -21,21 +22,38 @@ export function publicHostnames(site) {
   return [...out];
 }
 
+/**
+ * host -> { site, redirectHost? } for every hostname the proxy answers. Built once per config
+ * change instead of scanning (and sorting) every website on every request.
+ */
+let table = { rev: -1, map: new Map() };
+function hostTable() {
+  if (table.rev === config.revision()) return table.map;
+  const map = new Map();
+  const sites = allSites();
+  for (const s of sites) {
+    for (const h of s.hostnames || []) {
+      if (map.has(h)) continue; // first (alphabetical) owner wins, as before
+      if (s.www === 'to-www' && isApex(h) && !s.hostnames.includes(`www.${h}`)) map.set(h, { site: s, redirectHost: `www.${h}` });
+      else map.set(h, { site: s });
+    }
+  }
+  // www twins of apex domains, unless www.x is itself connected somewhere.
+  for (const s of sites) {
+    if (s.www !== 'to-apex' && s.www !== 'to-www') continue;
+    for (const h of s.hostnames || []) {
+      const w = `www.${h}`;
+      if (!isApex(h) || map.has(w)) continue;
+      map.set(w, s.www === 'to-apex' ? { site: s, redirectHost: h } : { site: s });
+    }
+  }
+  table = { rev: config.revision(), map };
+  return map;
+}
+
 /** Which site answers a hostname, or which hostname to redirect to. */
 export function resolveHost(host) {
-  const sites = allSites();
-  const exact = sites.find((s) => s.hostnames.includes(host));
-  if (exact) {
-    if (exact.www === 'to-www' && isApex(host) && !exact.hostnames.includes(`www.${host}`)) return { site: exact, redirectHost: `www.${host}` };
-    return { site: exact };
-  }
-  if (host.startsWith('www.')) {
-    const base = host.slice(4);
-    const s = sites.find((x) => x.hostnames.includes(base));
-    if (s?.www === 'to-apex' && isApex(base)) return { site: s, redirectHost: base };
-    if (s?.www === 'to-www' && isApex(base)) return { site: s };
-  }
-  return null;
+  return hostTable().get(host) || null;
 }
 
 /* ---------------------------------------------------------------- redirects */
@@ -54,13 +72,31 @@ export function matchRedirect(site, pathname, search = '') {
 
 /* -------------------------------------------------------------- maintenance */
 
+/**
+ * The small pages the proxy itself answers with (not connected, starting up, maintenance,
+ * password): the dashboard's colours, light and dark, no outside fonts or scripts.
+ * `title` and `html` must already be escaped.
+ */
+export function publicPage({ title, heading = title, html = '', dot = 'brand', footer = true }) {
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title>
+<style>:root{--bg:#f4f6fa;--surface:#fff;--text:#141821;--text-2:#4b5261;--text-3:#7d8494;--border:rgba(20,30,60,.08);--warn:#ff9f0a;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0a0c11;--surface:#13161d;--text:#f2f4f8;--text-2:#c3c8d3;--text-3:#868d9c;--border:rgba(255,255,255,.08)}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;text-align:center;font:16px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,BlinkMacSystemFont,Roboto,sans-serif;background:var(--bg);color:var(--text);
+background-image:radial-gradient(55% 45% at 0 0,rgb(58 141 255/.1),transparent 70%),radial-gradient(45% 40% at 100% 100%,rgb(94 92 230/.1),transparent 70%)}
+main{max-width:520px;padding:40px 32px;border-radius:16px;background:var(--surface);border:1px solid var(--border);box-shadow:0 1px 2px rgba(16,24,48,.05),0 8px 24px -12px rgba(16,24,48,.12)}
+h1{font-size:30px;line-height:1.15;letter-spacing:-.025em;margin:0 0 10px;font-weight:600}p{color:var(--text-2);margin:0}
+.dot{width:12px;height:12px;border-radius:50%;margin:0 auto 22px;background:linear-gradient(135deg,#3a8dff,#5e5ce6)}.dot.warn{background:var(--warn);animation:p 1.6s ease-in-out infinite}
+@keyframes p{50%{opacity:.3}}@media(prefers-reduced-motion:reduce){.dot.warn{animation:none}}small{display:block;margin-top:28px;color:var(--text-3);font-size:12px}</style>
+<main><div class="dot ${dot === 'warn' ? 'warn' : ''}"></div><h1>${heading}</h1><p>${html}</p>${footer ? '<small>Served by AutoNode</small>' : ''}</main></html>`;
+}
+
+/** Headers for those pages: nothing in them may run or be framed. */
+export const PUBLIC_PAGE_HEADERS = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" };
+
 export function maintenancePage(site) {
   const title = esc(site.title || site.name);
   const msg = esc(site.maintenance?.message || "We're making some improvements and will be back shortly.");
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — back soon</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;background:#f5f5f7;color:#1d1d1f;text-align:center;padding:24px}
-@media(prefers-color-scheme:dark){body{background:#000;color:#f5f5f7}}h1{font-size:40px;letter-spacing:-.02em;margin:0 0 10px}p{color:#86868b;margin:0 auto;max-width:520px}.dot{width:12px;height:12px;border-radius:50%;background:#ff9f0a;margin:0 auto 22px;animation:p 1.6s ease-in-out infinite}@keyframes p{50%{opacity:.3}}</style>
-<main><div class="dot"></div><h1>Back soon</h1><p>${msg}</p></main>`;
+  return publicPage({ title: `${title} — back soon`, heading: 'Back soon', html: msg, dot: 'warn', footer: false });
 }
 
 /* ----------------------------------------------------------------- password */

@@ -210,6 +210,19 @@ function connectStream() {
   };
 }
 
+// A dashboard left open in a background tab shouldn't keep the server checking every website
+// every 2 seconds: hang up 30 s after the tab is hidden, reconnect the moment it is shown again.
+let hiddenTimer = null;
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(hiddenTimer);
+  if (document.hidden) {
+    hiddenTimer = setTimeout(() => {
+      stream?.close();
+      stream = null;
+    }, 30_000);
+  } else if (!stream && state.session?.authenticated) connectStream();
+});
+
 /* =========================================================== auth UI */
 
 function authScreen() {
@@ -697,12 +710,36 @@ function watchDeploy(name, box, onDone) {
   const head = h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'spin' }), h('h3', {}, 'Working…'));
   clear(box).append(h('div', { class: 'card' }, head, term));
   let stopped = false;
+  // Only the new part of the log is fetched each second (a build log can be thousands of lines).
+  let jobId = null;
+  let end = 0;
+  let lines = [];
+  // Callers build the box before the page puts it on screen: wait (briefly) for that instead of
+  // giving up on the first tick, which left "Working…" with an empty log forever.
+  const born = Date.now();
+  let shown = false;
   const tick = async () => {
-    if (stopped || !box.isConnected) return;
+    if (stopped) return;
+    if (!box.isConnected) {
+      if (!shown && Date.now() - born < 10_000) setTimeout(tick, 100);
+      return;
+    }
+    shown = true;
     try {
-      const j = await api('GET', `/api/sites/${name}/deploy`);
+      const j = await api('GET', `/api/sites/${name}/deploy?after=${end}`);
+      let text = j.log || '';
+      if (Array.isArray(j.logLines)) {
+        if (jobId && j.id !== jobId && !j.logReset) {
+          // A queued deploy started: read its log from the beginning.
+          [jobId, end, lines] = [j.id, 0, []];
+          return tick();
+        }
+        lines = j.logReset ? j.logLines : lines.concat(j.logLines);
+        [jobId, end] = [j.id, j.logEnd];
+        text = (j.logPartial ? [...lines, j.logPartial] : lines).join('\n');
+      }
       const atBottom = term.scrollTop + term.clientHeight >= term.scrollHeight - 30;
-      term.textContent = j.log;
+      if (term.textContent !== text) term.textContent = text;
       if (atBottom) term.scrollTop = term.scrollHeight;
       if (j.running) return setTimeout(tick, 1000);
       clear(head).append(h('span', { class: `pill ${j.ok ? 'good' : 'bad'}` }, h('span', { class: 'dot' }), j.ok ? 'Done' : 'Failed'), h('h3', {}, j.ok ? 'Your website is updated' : 'Something went wrong'), h('button', { class: 'btn sm right', onclick: () => clear(box) }, 'Hide'));

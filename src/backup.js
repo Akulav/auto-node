@@ -19,13 +19,17 @@ import * as certs from './certs.js';
 import { runner } from './runner.js';
 import { siteDir, siteDataDir, siteKind, fixOwnership, allSites, startSite, reservedPorts } from './sites.js';
 import { deploy } from './deploy.js';
-import { HttpError, SITE_NAME_RE, HOSTNAME_RE, ENV_KEY_RE, run, which } from './util.js';
+import { HttpError, SITE_NAME_RE, HOSTNAME_RE, ENV_KEY_RE, which } from './util.js';
 
 const FORMAT = 'autonode-backup';
 const JSON_NAME = 'autonode-backup.json';
 
 export function buildManifest() {
   const c = structuredClone(config.get());
+  // Restoring never uses these, and with the session secret anyone holding the file could sign
+  // in to this dashboard without the password. Backups still hold tokens and keys: keep them private.
+  delete c.sessionSecret;
+  delete c.auth;
   const certList = [];
   for (const info of certs.list()) {
     try {
@@ -115,6 +119,19 @@ function summary(m) {
   };
 }
 
+/** Extract with the archive on stdin (tar would read a "host:path" file name as a remote archive). */
+function untar(file, args) {
+  return new Promise((resolve) => {
+    const child = spawn('tar', args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+    let stderr = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), 30 * 60_000);
+    child.stderr.on('data', (d) => (stderr += d));
+    child.on('error', (err) => (clearTimeout(timer), resolve({ code: 127, stderr: err.message })));
+    child.on('close', (code) => (clearTimeout(timer), resolve({ code: code ?? 1, stderr })));
+    pipeline(fs.createReadStream(file), child.stdin).catch(() => {});
+  });
+}
+
 async function open(file) {
   const fd = fs.openSync(file, 'r');
   const head = Buffer.alloc(2);
@@ -124,7 +141,8 @@ async function open(file) {
     if (!which('tar')) throw new HttpError(500, 'The "tar" program is missing.');
     const dir = fs.mkdtempSync(path.join(config.paths.tmpDir, 'import-'));
     // We run as root: don't recreate the archive's owners; fixOwnership() hands files to the site user.
-    const r = await run('tar', ['--no-same-owner', '-xzf', file, '-C', dir], { quiet: true, timeout: 30 * 60_000 });
+    // --no-same-permissions: no setuid/setgid bits or odd modes from the archive. The archive comes in on stdin.
+    const r = await untar(file, ['--no-same-owner', '--no-same-permissions', '-xzf', '-', '-C', dir]);
     if (r.code !== 0) {
       fs.rmSync(dir, { recursive: true, force: true });
       throw new HttpError(400, `Couldn't open the backup: ${r.stderr.trim()}`);

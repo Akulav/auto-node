@@ -57,6 +57,9 @@ function defaults() {
 }
 
 let state = null;
+let rev = 0;
+/** Bumped on every load/update: lets hot paths (the proxy's host table) cache what they derive from the config. */
+export const revision = () => rev;
 
 function ensureDirs() {
   const all = [paths.configDir, paths.certsDir, paths.envDir, paths.dataDir, paths.sitesDir, paths.runDir, paths.homeDir, paths.tmpDir, paths.siteDataRoot];
@@ -131,6 +134,7 @@ export function load() {
     }
   }
   state = sanitize(merge(defaults(), saved));
+  rev++;
   if (recovered || !fs.existsSync(paths.configFile)) save();
   return state;
 }
@@ -159,12 +163,14 @@ export function save() {
 export function update(fn) {
   const s = get();
   const before = structuredClone(s);
+  rev++;
   try {
     const r = fn(s);
     save();
     return r;
   } catch (err) {
     state = before;
+    rev++;
     if (err.code === 'ENOSPC') throw Object.assign(new Error('The disk is full, so the change could not be saved. Free up some space and try again.'), { status: 507 });
     throw err;
   }

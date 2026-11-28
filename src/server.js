@@ -105,6 +105,7 @@ on('POST', '/api/login', async (req, res, p, body) => {
 }, { open: true });
 
 on('POST', '/api/logout', async (req, res) => {
+  auth.revokeSession(req);
   res.setHeader('Set-Cookie', auth.clearSessionCookie());
   return { ok: true };
 }, { open: true });
@@ -330,7 +331,7 @@ on('GET', '/api/sites/:name/locks', async (req, res, p) => ({ locks: locks.getLo
 on('PUT', '/api/sites/:name/locks', async (req, res, p, body) => ({ locks: locks.setLocks(p.name, body.locks) }));
 on('POST', '/api/sites/:name/locks', async (req, res, p, body) => ({ locks: locks.addLocks(p.name, body.lock) }));
 on('DELETE', '/api/sites/:name/locks', async (req, res, p) => ({ locks: locks.removeLock(p.name, q(req).get('lock')) }));
-on('GET', '/api/sites/:name/deploy', async (req, res, p) => deploy.jobStatus(sites.getSite(p.name).name));
+on('GET', '/api/sites/:name/deploy', async (req, res, p) => deploy.jobStatus(sites.getSite(p.name).name, q(req).get('after')));
 
 /* ------------------------------------------------------ certs & cloudflare */
 
@@ -428,7 +429,10 @@ export async function handler(req, res) {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
 
   const outside = !auth.isPrivateAddress(req.socket.remoteAddress);
   if (outside) {

@@ -180,7 +180,17 @@ sudo autonode export ~/autonode.tar.gz --with-files    # old machine
 sudo autonode import ~/autonode.tar.gz                 # new machine (after installing AutoNode)
 ```
 
-Backups contain private keys and tokens; store them somewhere private.
+Backups contain private keys and tokens (never the dashboard password or its session secret); store them somewhere private.
+
+## 🔒 Security
+
+AutoNode runs as root, so it is careful about what reaches it:
+
+- The dashboard answers only your home network unless you turn on **Remote Access** (HTTPS only). Sign-ins are rate-limited, sessions are signed cookies that end for good when you sign out, and every change must come from the dashboard page itself (no cross-site requests).
+- Websites run as the unprivileged `autonode` user in locked-down systemd services. Root never follows a symlink a website could plant, and git, unzip and snapshot restores run as the website user.
+- The public proxy believes visitor-address headers only from Cloudflare or a local tunnel, and the deploy webhook needs a signature or secret (wrong guesses get an address paused).
+
+**Known limits:** all websites share the one `autonode` user, so a website you don't trust could read the files of the others; host only code you trust, or one website per server. The full list of protections is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#security-model).
 
 ## 📚 Documentation
 

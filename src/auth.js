@@ -24,8 +24,9 @@ export async function setPassword(password) {
     c.auth.hash = hash;
     c.auth.salt = salt;
     c.auth.setupCode = null;
-    // Rotating the secret signs everyone out.
+    // Rotating the secret signs everyone out (so the list of signed-out sessions can go too).
     c.sessionSecret = crypto.randomBytes(32).toString('hex');
+    c.auth.revoked = [];
   });
 }
 
@@ -91,6 +92,7 @@ export function resetLockouts() {
 export function revokeAllSessions() {
   config.update((c) => {
     c.sessionSecret = crypto.randomBytes(32).toString('hex');
+    c.auth.revoked = [];
   });
 }
 
@@ -120,10 +122,44 @@ function sign(payload) {
 
 export function createSessionCookie(secure) {
   const exp = Date.now() + SESSION_DAYS * 86400_000;
-  const payload = `${exp}.${crypto.randomBytes(8).toString('hex')}`;
+  const payload = `${exp}.${crypto.randomBytes(16).toString('hex')}`;
   const value = `${payload}.${sign(payload)}`;
   return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}${secure ? '; Secure' : ''}`;
 }
+
+/**
+ * Signing out ends that one session for good, not just in this browser: a copied cookie stops
+ * working too. Only the random part of revoked sessions is kept (in config.json), until they expire.
+ */
+function sessionParts(value) {
+  if (!value) return null;
+  const i = value.lastIndexOf('.');
+  if (i < 0) return null;
+  const payload = value.slice(0, i);
+  const sig = value.slice(i + 1);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(sign(payload));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null; // byte lengths: non-ASCII would make timingSafeEqual throw
+  const [exp, id] = payload.split('.');
+  return { exp: Number(exp), id };
+}
+
+export function revokeSession(req) {
+  const p = sessionParts(parseCookies(req.headers.cookie)[COOKIE]);
+  if (!p || !(p.exp > Date.now()) || !p.id) return false;
+  config.update((c) => {
+    const now = Date.now();
+    const list = (Array.isArray(c.auth.revoked) ? c.auth.revoked : []).filter((r) => r && r.exp > now && r.id !== p.id);
+    list.push({ id: p.id, exp: p.exp });
+    c.auth.revoked = list.slice(-500);
+  });
+  return true;
+}
+
+const isRevoked = (id) => {
+  const list = config.get().auth.revoked;
+  return Array.isArray(list) && list.some((r) => r?.id === id);
+};
 
 export function clearSessionCookie() {
   return `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
@@ -145,17 +181,8 @@ export function parseCookies(header = '') {
 }
 
 export function isAuthenticated(req) {
-  const v = parseCookies(req.headers.cookie)[COOKIE];
-  if (!v) return false;
-  const i = v.lastIndexOf('.');
-  if (i < 0) return false;
-  const payload = v.slice(0, i);
-  const sig = v.slice(i + 1);
-  const expected = sign(payload);
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false; // byte lengths: non-ASCII would make timingSafeEqual throw
-  return Number(payload.split('.')[0]) > Date.now();
+  const p = sessionParts(parseCookies(req.headers.cookie)[COOKIE]);
+  return !!p && p.exp > Date.now() && !isRevoked(p.id);
 }
 
 /** Private / LAN / VPN ranges that may reach the dashboard. */

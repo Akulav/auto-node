@@ -199,6 +199,7 @@ export class LineBuffer {
     this.lines = [];
     this.partial = '';
     this.listeners = new Set();
+    this.added = 0; // complete lines ever added (also those since dropped), for since()
   }
   push(text) {
     const parts = (this.partial + text).split(/\r?\n/);
@@ -206,11 +207,23 @@ export class LineBuffer {
     for (const p of parts) this.add(p);
   }
   add(line) {
+    this.added++;
     this.lines.push(line);
     if (this.lines.length > this.max) this.lines.splice(0, this.lines.length - this.max);
     for (const l of this.listeners) l(line);
   }
   text() {
     return this.lines.join('\n') + (this.partial ? '\n' + this.partial : '');
+  }
+  /**
+   * What a reader that already has the first `after` complete lines is missing: the newer
+   * complete lines (or all of them again with `reset`, if some were dropped meanwhile) and the
+   * unfinished last line, which readers show but never keep.
+   */
+  since(after) {
+    const n = Number(after);
+    const dropped = this.added - this.lines.length;
+    const reset = !Number.isInteger(n) || n < dropped || n > this.added;
+    return { reset, lines: this.lines.slice(reset ? 0 : n - dropped), partial: this.partial, end: this.added };
   }
 }

@@ -14,17 +14,34 @@ import * as snapshots from './snapshots.js';
 import * as history from './history.js';
 import * as activity from './activity.js';
 import { run, which, HttpError, LineBuffer, readBody, sendJson } from './util.js';
+import { visitorIp } from './proxy.js';
 
 const jobs = new Map(); // name -> { running, log, startedAt, finishedAt, ok, error, again }
 
-function gitEnv(site) {
+export function gitEnv(site) {
   // Minimal environment: git runs as the site user and shouldn't see the root daemon's variables.
   const base = config.DEV ? process.env : { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8' };
   const env = { ...base, GIT_TERMINAL_PROMPT: '0', HOME: config.paths.homeDir };
+  // Only https for remotes (no file://, ssh:// or ext:: helpers), whatever .git/config in the site folder says.
+  const extra = [
+    ['protocol.allow', 'never'],
+    ['protocol.https.allow', 'always'],
+    ...(config.DEV ? [['protocol.file.allow', 'always']] : []), // dev mode and tests deploy from local folders
+  ];
   if (site.git?.token) {
-    const basic = Buffer.from(`x-access-token:${site.git.token}`).toString('base64');
-    Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}` });
+    // The token goes only to the repository's own server: an "insteadOf" rule planted in the
+    // folder's .git/config can't send it elsewhere.
+    let origin = null;
+    try {
+      origin = new URL(site.git.repo).origin;
+    } catch {}
+    if (origin) extra.push([`http.${origin}/.extraHeader`, `Authorization: Basic ${Buffer.from(`x-access-token:${site.git.token}`).toString('base64')}`]);
   }
+  env.GIT_CONFIG_COUNT = String(extra.length);
+  extra.forEach(([k, v], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = k;
+    env[`GIT_CONFIG_VALUE_${i}`] = v;
+  });
   return env;
 }
 
@@ -70,7 +87,10 @@ export async function connectRepo(name, { repo, branch, token, autoUpdate, inter
   // No leading "-": git would read the branch as an option.
   if (!/^[\w.][\w./-]*$/.test(gitCfg.branch)) throw new HttpError(400, 'Invalid branch name.');
   // Verify access before saving.
-  const probe = await run('git', ['ls-remote', '--heads', gitCfg.repo, gitCfg.branch], { env: gitEnv({ git: gitCfg }), timeout: 60_000 });
+  // As the site user, like every other git call: root never talks to a server the dashboard typed in.
+  const ids = await siteUser();
+  if (!config.DEV) fs.mkdirSync(config.paths.homeDir, { recursive: true });
+  const probe = await run('git', ['ls-remote', '--heads', gitCfg.repo, gitCfg.branch], { cwd: config.DEV ? undefined : config.paths.homeDir, env: gitEnv({ git: gitCfg }), uid: ids?.uid, gid: ids?.gid, timeout: 60_000 });
   if (probe.code !== 0) {
     throw new HttpError(400, /Authentication|could not read|403|not found/i.test(probe.stderr) ? "Couldn't access that repository. If it's private, add an access token." : probe.stderr.trim());
   }
@@ -319,10 +339,17 @@ export function pickBuild(site) {
   return null;
 }
 
-export function jobStatus(name) {
+/**
+ * The current deploy. With `after` (the `logEnd` of an earlier answer) only the new part of the
+ * log is sent: the dashboard polls every second, and a long build log is thousands of lines.
+ */
+export function jobStatus(name, after = null) {
   const j = jobs.get(name);
   if (!j) return { running: false, log: '' };
-  return { running: j.running, log: j.log.text(), startedAt: j.startedAt, finishedAt: j.finishedAt, ok: j.ok, error: j.error, kind: j.kind };
+  const out = { id: j.id, running: j.running, startedAt: j.startedAt, finishedAt: j.finishedAt, ok: j.ok, error: j.error, kind: j.kind };
+  if (after == null) return { ...out, log: j.log.text(), logEnd: j.log.added };
+  const d = j.log.since(after);
+  return { ...out, logLines: d.lines, logPartial: d.partial, logReset: d.reset, logEnd: d.end };
 }
 
 /**
@@ -481,6 +508,35 @@ function getSafe(name) {
   return Object.hasOwn(all, name) ? all[name] : null;
 }
 
+/*
+ * The webhook is on the public ports. Wrong signatures cost us a body read and an HMAC, so an
+ * address that keeps getting them wrong (20 in 10 minutes) waits 10 minutes; a correct
+ * "Bearer" secret is cheap to check and still works meanwhile. At most 8 bodies are read at once.
+ */
+const HOOK_WINDOW_MS = 10 * 60_000;
+const HOOK_MAX_FAILURES = 20;
+const hookFailures = new Map(); // ip -> { count, since, until }
+let hookReading = 0;
+
+function hookLocked(ip) {
+  const f = hookFailures.get(ip);
+  return !!f && f.until > Date.now();
+}
+function hookFailed(ip) {
+  const now = Date.now();
+  if (hookFailures.size > 10_000) hookFailures.clear();
+  let f = hookFailures.get(ip);
+  if (!f || now - f.since > HOOK_WINDOW_MS) f = { count: 0, since: now, until: 0 };
+  f.count++;
+  if (f.count >= HOOK_MAX_FAILURES) f.until = now + HOOK_WINDOW_MS;
+  hookFailures.set(ip, f);
+}
+/** For tests. */
+export function resetHookLimits() {
+  hookFailures.clear();
+  hookReading = 0;
+}
+
 /** POST /.autonode/deploy/<site> — from GitHub webhooks or GitHub Actions. */
 export async function handleHook(req, res) {
   let name = '';
@@ -498,23 +554,37 @@ export async function handleHook(req, res) {
     const y = Buffer.from(b);
     return x.length === y.length && crypto.timingSafeEqual(x, y);
   };
+  const ip = visitorIp(req);
   // This is on the public ports: never buffer a body for anonymous requests.
   if (!sig && !bearer) {
     req.resume();
     return sendJson(res, 401, { error: 'missing signature' });
   }
-  if (bearer && !sig && !eq(bearer, secret)) {
+  const bearerOk = !!bearer && eq(bearer, secret);
+  if (bearer && !sig && !bearerOk) {
     req.resume();
-    return sendJson(res, 401, { error: 'bad signature' });
+    hookFailed(ip);
+    return sendJson(res, hookLocked(ip) ? 429 : 401, { error: 'bad signature' });
+  }
+  if (!bearerOk && (hookLocked(ip) || hookReading >= 8)) {
+    req.resume();
+    res.setHeader?.('Retry-After', '600');
+    return sendJson(res, 429, { error: 'too many attempts, try again later' });
   }
   let body;
+  hookReading++;
   try {
     body = await readBody(req, 5 * 1024 * 1024);
   } catch {
     return sendJson(res, 413, { error: 'too large' });
+  } finally {
+    hookReading--;
   }
   const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex');
-  if (!(sig && eq(sig, expected)) && !(bearer && eq(bearer, secret))) return sendJson(res, 401, { error: 'bad signature' });
+  if (!(sig && eq(sig, expected)) && !bearerOk) {
+    hookFailed(ip);
+    return sendJson(res, 401, { error: 'bad signature' });
+  }
 
   const event = req.headers['x-github-event'];
   if (event === 'ping') return sendJson(res, 200, { ok: true, message: 'pong' });

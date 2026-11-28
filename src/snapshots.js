@@ -39,15 +39,23 @@ function checkId(id) {
   return id;
 }
 
-function tar(args, { uid, gid, stdin } = {}) {
+/**
+ * Run tar with the archive on stdin or stdout ("-f -"), never as a path argument: tar reads
+ * "host:path" names as a remote archive, and the archive file stays opened by root either way.
+ */
+function tar(args, { uid, gid, stdin, stdout } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn('tar', args, { uid, gid, stdio: [stdin ? 'pipe' : 'ignore', 'ignore', 'pipe'], windowsHide: true });
+    const child = spawn('tar', args, { uid, gid, stdio: [stdin ? 'pipe' : 'ignore', stdout ? 'pipe' : 'ignore', 'pipe'], windowsHide: true });
     let err = '';
     child.stderr.on('data', (d) => (err += d));
     child.on('error', reject);
     if (stdin) pipeline(stdin, child.stdin).catch(() => {});
+    const written = stdout ? pipeline(child.stdout, stdout) : Promise.resolve();
     // GNU tar exits 1 for "file changed as we read it": still a usable snapshot.
-    child.on('close', (code) => (code <= 1 ? resolve() : reject(new Error(err.trim().split('\n').pop() || `tar exited with ${code}`))));
+    child.on('close', (code) => {
+      if (code > 1) return reject(new Error(err.trim().split('\n').pop() || `tar exited with ${code}`));
+      written.then(resolve, reject);
+    });
   });
 }
 
@@ -90,7 +98,7 @@ export async function create(name, { reason = 'manual', commit = null, protect =
     // (tar's --exclude can't be anchored the same way by GNU tar and bsdtar). "./" stops a name
     // starting with "-" from being read as an option.
     const members = siteKind(getSite(name)) === 'rust' ? fs.readdirSync(src).filter((e) => e !== 'target').map((e) => `./${e}`) : ['.'];
-    await tar(['-czf', file + '.part', '--exclude=node_modules', '--exclude=*.autonode-upload', '--exclude=*.autonode-tmp', '-C', src, ...members]);
+    await tar(['-czf', '-', '--exclude=node_modules', '--exclude=*.autonode-upload', '--exclude=*.autonode-tmp', '-C', src, ...members], { stdout: fs.createWriteStream(file + '.part', { mode: 0o600 }) });
     fs.renameSync(file + '.part', file);
   } catch (err) {
     fs.rmSync(file + '.part', { force: true }); // a failed snapshot must not fill the disk

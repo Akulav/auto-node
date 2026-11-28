@@ -81,7 +81,7 @@ Paths are relative to the website folder and always start with `/`.
 | PUT | `/api/sites/:name/locks` | `{ locks: [...] }`: replace the list |
 | POST | `/api/sites/:name/locks` | `{ lock }`: e.g. `db.sqlite`, `data/`, `*.sqlite`, `storage/**.json` |
 | DELETE | `/api/sites/:name/locks?lock=` | |
-| GET | `/api/sites/:name/deploy` | `{ running, log, ok, error }` |
+| GET | `/api/sites/:name/deploy` | `{ id, running, log, logEnd, ok, error }`. With `?after=<logEnd>`: `{ …, logLines, logPartial, logReset, logEnd }` — only the complete lines added since (all of them again with `logReset` if older ones were dropped) plus the unfinished last line. |
 
 ### Deploy webhook (public)
 

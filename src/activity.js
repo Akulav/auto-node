@@ -42,25 +42,89 @@ function readLines(file) {
 
 const cutoff = () => new Date(Date.now() - KEEP_DAYS * 86400_000).toISOString();
 
+/**
+ * Lines of a file, last line first, read backwards in 64 KB pieces: showing the newest 200
+ * entries reads a few KB instead of the whole (up to 10 MB) log.
+ */
+function* linesBackwards(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return;
+  }
+  try {
+    const CHUNK = 64 * 1024;
+    let pos = fs.fstatSync(fd).size;
+    let rest = Buffer.alloc(0); // bytes of a line cut by the piece boundary (kept as bytes: UTF-8 may be split)
+    while (pos > 0) {
+      const n = Math.min(CHUNK, pos);
+      pos -= n;
+      const buf = Buffer.allocUnsafe(n);
+      fs.readSync(fd, buf, 0, n, pos);
+      const data = Buffer.concat([buf, rest]);
+      let nl = data.lastIndexOf(10);
+      let end = data.length;
+      while (nl >= 0) {
+        if (end - nl > 1) yield data.toString('utf8', nl + 1, end);
+        end = nl;
+        nl = data.lastIndexOf(10, nl - 1);
+      }
+      rest = data.subarray(0, end);
+    }
+    if (rest.length) yield rest.toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Newest first, only the last 30 days. */
 export function list({ limit = 200, site = null, before = null } = {}) {
   const file = config.paths.activityFile;
-  const lines = [...readLines(file + '.1'), ...readLines(file)];
   const oldest = cutoff();
   const out = [];
-  for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
-    let e;
+  for (const f of [file, file + '.1']) {
+    for (const line of linesBackwards(f)) {
+      let e;
+      try {
+        e = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (typeof e?.at !== 'string') continue;
+      if (e.at < oldest) continue;
+      if (site && e.site !== site) continue;
+      if (before && e.at >= before) continue;
+      out.push(e);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
+
+/** Time of the oldest entry still on disk (the first readable line), or null. */
+function oldestAt() {
+  const file = config.paths.activityFile;
+  for (const f of [file + '.1', file]) {
+    let fd;
     try {
-      e = JSON.parse(lines[i]);
+      fd = fs.openSync(f, 'r');
     } catch {
       continue;
     }
-    if (typeof e?.at !== 'string' || e.at < oldest) continue;
-    if (site && e.site !== site) continue;
-    if (before && e.at >= before) continue;
-    out.push(e);
+    try {
+      const buf = Buffer.alloc(4096);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      const first = buf.toString('utf8', 0, n).split('\n')[0];
+      const at = JSON.parse(first)?.at;
+      return typeof at === 'string' ? at : '';
+    } catch {
+      return ''; // unreadable first line: let prune() look at everything
+    } finally {
+      fs.closeSync(fd);
+    }
   }
-  return out;
+  return null;
 }
 
 /**
@@ -73,6 +137,9 @@ export function prune(beforeIso = cutoff()) {
   // Never keep more than 30 days, even if asked for an older date.
   const limit = new Date(Math.max(t, Date.parse(cutoff()))).toISOString();
   const file = config.paths.activityFile;
+  // The hourly check usually finds nothing to remove: tell from the first line instead of reading it all.
+  const first = oldestAt();
+  if (first === null || (first && first >= limit)) return 0;
   const lines = [...readLines(file + '.1'), ...readLines(file)];
   const kept = [];
   for (const line of lines) {

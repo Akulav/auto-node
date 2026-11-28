@@ -21,6 +21,22 @@ export const reachToken = crypto.randomBytes(16).toString('hex');
 export const status = { http: null, https: null, httpError: null, httpsError: null };
 
 const HOP = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'proxy-authorization', 'proxy-authenticate'];
+// Headers that claim who the visitor is. Only believed from Cloudflare or a local tunnel.
+const CLIENT_CLAIMS = ['cf-connecting-ip', 'cf-connecting-ipv6', 'true-client-ip', 'cf-ipcountry', 'cf-visitor', 'cf-ray', 'x-real-ip', 'forwarded', 'x-forwarded-port', 'x-forwarded-prefix', 'x-forwarded-server', 'x-forwarded-ssl', 'x-forwarded-scheme', 'x-url-scheme', 'front-end-https', 'x-client-ip', 'x-cluster-client-ip', 'client-ip', 'fastly-client-ip', 'x-original-forwarded-for', 'x-original-url', 'x-rewrite-url'];
+
+/**
+ * One pool of kept-alive connections to the websites (Node 18's default agent closes every
+ * connection after one request, which costs a TCP handshake per visitor request).
+ */
+// Idle pooled connections are dropped after 4 s, before Node's own 5 s server keep-alive limit closes them under us.
+const agent = new http.Agent({ keepAlive: true, keepAliveMsecs: 1000, maxSockets: 512, maxFreeSockets: 64, timeout: 4000, scheduling: 'lifo' });
+
+/** Hop-by-hop headers, including any the client named in its own Connection header (RFC 9110 §7.6.1). */
+function hopHeaders(headers) {
+  const out = new Set(HOP);
+  for (const v of [].concat(headers.connection || [])) for (const name of String(v).split(',')) if (name.trim()) out.add(name.trim().toLowerCase());
+  return out;
+}
 
 function hostOf(req) {
   return String(req.headers.host || '')
@@ -29,27 +45,29 @@ function hostOf(req) {
 }
 
 /** Which site answers this hostname (www twins included), or where to redirect. */
+let reserved = { rev: -1, ports: new Set() };
 function route(host) {
   const r = traffic.resolveHost(host);
+  if (!r) return null;
+  if (reserved.rev !== config.revision()) reserved = { rev: config.revision(), ports: reservedPorts() };
   // Never forward the internet to AutoNode's own ports (dashboard, or a loop to the proxy).
-  if (!r || reservedPorts().has(r.site.port)) return null;
+  if (reserved.ports.has(r.site.port)) return null;
   return r;
 }
+
+/** Only "/path" request targets go to websites: an absolute URL ("GET http://other/") or "*" could confuse their routing. */
+export const originForm = (url) => typeof url === 'string' && url.startsWith('/');
 export const routeFor = (host) => route(host)?.site || null;
 
 /** The visitor's real address: Cloudflare's header only when it really came through Cloudflare. */
-function visitorIp(req) {
-  const peer = req.socket.remoteAddress?.replace(/^::ffff:/, '') || '';
+export function visitorIp(req) {
+  const peer = req.socket?.remoteAddress?.replace(/^::ffff:/, '') || '';
   return isTrustedProxy(peer) && req.headers['cf-connecting-ip'] ? String(req.headers['cf-connecting-ip']) : peer;
 }
 
 function page(res, status, title, text) {
-  const body = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;background:#f5f5f7;color:#1d1d1f;text-align:center;padding:24px}
-@media(prefers-color-scheme:dark){body{background:#000;color:#f5f5f7}}h1{font-size:34px;letter-spacing:-.02em;margin:0 0 8px}p{color:#86868b;margin:0}small{display:block;margin-top:32px;color:#86868b;font-size:12px}</style>
-<main><h1>${title}</h1><p>${text}</p><small>Served by AutoNode</small></main>`;
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(body);
+  res.writeHead(status, traffic.PUBLIC_PAGE_HEADERS);
+  res.end(traffic.publicPage({ title, html: text, dot: status >= 500 ? 'warn' : 'brand' }));
 }
 
 // Cloudflare's published edge ranges (https://www.cloudflare.com/ips/).
@@ -73,7 +91,8 @@ export function isTrustedProxy(addr = '') {
 
 export function forwardHeaders(req, secure) {
   const h = {};
-  for (const [k, v] of Object.entries(req.headers)) if (!HOP.includes(k)) h[k] = v;
+  const hop = hopHeaders(req.headers);
+  for (const [k, v] of Object.entries(req.headers)) if (!hop.has(k)) h[k] = v;
   const ip = req.socket.remoteAddress?.replace(/^::ffff:/, '') || '';
   if (isTrustedProxy(ip)) {
     h['x-forwarded-for'] = req.headers['x-forwarded-for'] ? `${req.headers['x-forwarded-for']}, ${ip}` : ip;
@@ -81,7 +100,7 @@ export function forwardHeaders(req, secure) {
     h['x-real-ip'] = req.headers['cf-connecting-ip'] || ip;
   } else {
     // Someone connected straight to this computer: never pass on claims about who they are.
-    for (const k of ['cf-connecting-ip', 'true-client-ip', 'cf-ipcountry', 'cf-visitor', 'cf-ray', 'x-real-ip', 'forwarded']) delete h[k];
+    for (const k of CLIENT_CLAIMS) delete h[k];
     h['x-forwarded-for'] = ip;
     h['x-forwarded-proto'] = secure ? 'https' : 'http';
     h['x-real-ip'] = ip;
@@ -105,6 +124,7 @@ function handle(secure) {
         else res.destroy();
       });
     }
+    if (!originForm(req.url) && !(req.method === 'OPTIONS' && req.url === '*')) return page(res, 400, 'Bad request', 'This address is not valid.');
     const r = route(host);
     if (!r) return page(res, 404, 'Nothing here yet', `<b>${host.replace(/[<>&"]/g, '')}</b> isn't connected to a website.`);
     const site = r.site;
@@ -128,7 +148,7 @@ function handle(secure) {
     // Maintenance mode: visitors get a friendly page (the LAN "Preview" link still reaches the site directly).
     if (site.maintenance?.enabled) {
       res.setHeader('Retry-After', '600');
-      res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(503, traffic.PUBLIC_PAGE_HEADERS);
       return res.end(traffic.maintenancePage(site));
     }
     const forward = () => {
@@ -144,27 +164,38 @@ function handle(secure) {
         res.writeHead(redirect.code, { Location: redirect.location });
         return res.end();
       }
-      const up = http.request(
-        { host: '127.0.0.1', port: site.port, method: req.method, path: req.url, headers: forwardHeaders(req, secure) },
-        (upRes) => {
-          const headers = { ...upRes.headers };
-          for (const k of HOP) if (k !== 'transfer-encoding') delete headers[k];
-          res.writeHead(upRes.statusCode || 502, headers);
+      // Requests without a body can be sent again if a kept-alive connection turned out to be closed.
+      const bodyless = req.headers['content-length'] == null && req.headers['transfer-encoding'] == null;
+      const retryable = bodyless && (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS');
+      const headers = forwardHeaders(req, secure);
+      const send = (attempt) => {
+        const up = http.request({ host: '127.0.0.1', port: site.port, method: req.method, path: req.url, headers, agent }, (upRes) => {
+          const out = { ...upRes.headers };
+          for (const k of hopHeaders(upRes.headers)) if (k !== 'transfer-encoding') delete out[k];
+          res.writeHead(upRes.statusCode || 502, out);
           upRes.on('data', (c) => (bytes += c.length));
           upRes.pipe(res);
-        },
-      );
-      up.setTimeout(10 * 60_000, () => up.destroy(new Error('timeout'))); // idle time; slow reports/exports need more than 2 min
-      // The visitor left (closed the tab, lost signal) before the answer was complete: stop
-      // the request to the website too. Otherwise streams (SSE, long polling) stay open forever.
-      res.on('close', () => {
-        if (!res.writableFinished) up.destroy();
-      });
-      up.on('error', () => {
-        if (!res.headersSent) page(res, 502, 'Starting up…', 'This website is not responding right now. If you own it, check that it is running in AutoNode.');
-        else res.destroy();
-      });
-      req.pipe(up);
+        });
+        up.setTimeout(10 * 60_000, () => up.destroy(new Error('timeout'))); // idle time; slow reports/exports need more than 2 min
+        // The visitor left (closed the tab, lost signal) before the answer was complete: stop
+        // the request to the website too. Otherwise streams (SSE, long polling) stay open forever.
+        const onClose = () => {
+          if (!res.writableFinished) up.destroy();
+        };
+        res.on('close', onClose);
+        up.on('error', (err) => {
+          res.off('close', onClose);
+          // The website closed an idle pooled connection just as we reused it: try once on a fresh one.
+          if (attempt === 0 && retryable && up.reusedSocket && !res.headersSent && (err.code === 'ECONNRESET' || err.code === 'EPIPE')) return send(1);
+          if (!res.headersSent) page(res, 502, 'Starting up…', 'This website is not responding right now. If you own it, check that it is running in AutoNode.');
+          else res.destroy();
+        });
+        if (bodyless) {
+          req.resume();
+          up.end();
+        } else req.pipe(up);
+      };
+      send(0);
     };
     if (!site.access?.enabled) return forward();
     // Password protection (HTTP Basic auth; only ever sent over HTTPS when a certificate exists).
@@ -177,8 +208,8 @@ function handle(secure) {
         }
         req.resume();
         if (ok === 'locked') return page(res, 429, 'Too many attempts', 'Please wait a few minutes and try again.');
-        res.writeHead(401, { 'WWW-Authenticate': `Basic realm="${String(site.title || site.name).replace(/["\\\r\n]/g, '')}", charset="UTF-8"`, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end('<!doctype html><meta charset="utf-8"><title>Password required</title><p style="font:17px -apple-system,sans-serif;text-align:center;margin-top:20vh">This website is password protected.</p>');
+        res.writeHead(401, { ...traffic.PUBLIC_PAGE_HEADERS, 'WWW-Authenticate': `Basic realm="${String(site.title || site.name).replace(/["\\\r\n]/g, '')}", charset="UTF-8"` });
+        res.end(traffic.publicPage({ title: 'Password required', html: 'This website is password protected.' }));
       })
       .catch((err) => {
         console.error('[proxy] access:', err);
@@ -189,7 +220,7 @@ function handle(secure) {
 
 function handleUpgrade(secure) {
   return async (req, socket, head) => {
-    const r = route(hostOf(req));
+    const r = originForm(req.url) ? route(hostOf(req)) : null;
     if (!r || r.redirectHost || r.site.maintenance?.enabled) return socket.destroy();
     const site = r.site;
     if (site.access?.enabled && (await traffic.checkAccess(site, req.headers.authorization, visitorIp(req)).catch(() => false)) !== true) {
