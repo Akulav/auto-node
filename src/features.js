@@ -69,7 +69,7 @@ export function register(on, { q }) {
   const site = (p) => sites.getSite(p.name);
 
   // Snapshots & rollback
-  on('GET', '/api/sites/:name/snapshots', async (req, res, p) => ({ snapshots: snapshots.list(site(p).name), keep: config.get().snapshots.keep }));
+  on('GET', '/api/sites/:name/snapshots', async (req, res, p) => ({ snapshots: snapshots.list(site(p).name), keep: Math.min(snapshots.MAX_KEEP, config.get().snapshots.keep) }));
   on('POST', '/api/sites/:name/snapshots', async (req, res, p) => {
     const s = await snapshots.create(site(p).name, { reason: 'manual' });
     if (!s) throw new HttpError(400, 'This website folder is empty, so there is nothing to snapshot.');
@@ -98,7 +98,7 @@ export function register(on, { q }) {
   on('DELETE', '/api/sites/:name/snapshots/:id', async (req, res, p) => (snapshots.remove(site(p).name, p.id), { ok: true }));
   on('PATCH', '/api/snapshots', async (req, res, p, body) => {
     const keep = Number(body.keep);
-    if (!Number.isInteger(keep) || keep < 1 || keep > 50) throw new HttpError(400, 'Keep between 1 and 50 snapshots per website.');
+    if (!Number.isInteger(keep) || keep < 1 || keep > snapshots.MAX_KEEP) throw new HttpError(400, `Keep between 1 and ${snapshots.MAX_KEEP} snapshots per website.`);
     config.update((c) => (c.snapshots.keep = keep));
     return { keep };
   });

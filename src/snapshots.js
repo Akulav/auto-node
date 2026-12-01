@@ -75,9 +75,12 @@ export function list(name) {
   return out.sort((a, b) => order(b) - order(a) || b.id.localeCompare(a.id)); // newest first
 }
 
+/** At most this many snapshots per website, whatever older settings asked for. */
+export const MAX_KEEP = 2;
+
 /** Keep the newest ones. `protect`: a snapshot that must survive (the one being restored). */
 function prune(name, protect = null) {
-  const keep = Math.max(1, Math.min(50, Number(config.get().snapshots?.keep) || 5));
+  const keep = Math.max(1, Math.min(MAX_KEEP, Number(config.get().snapshots?.keep) || MAX_KEEP));
   for (const s of list(name).slice(keep)) if (s.id !== protect) remove(name, s.id);
 }
 

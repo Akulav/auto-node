@@ -245,6 +245,7 @@ on('GET', '/api/sites/:name/files', async (req, res, p) => {
   const { rel } = files.resolveInSite(sc(req, p), q(req).get('path') || '/');
   return { path: rel, entries: files.list(sc(req, p), rel) };
 });
+on('GET', '/api/sites/:name/files/sizes', async (req, res, p) => ({ sizes: await files.folderSizes(sc(req, p), q(req).get('path') || '/') }));
 on('GET', '/api/sites/:name/file', async (req, res, p) => {
   const rel = q(req).get('path');
   if (q(req).get('download')) {

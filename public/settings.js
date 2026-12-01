@@ -97,7 +97,6 @@ function generalTab(s) {
 /* ------------------------------------------------------------- web server */
 
 function serverTab(s) {
-  let keep;
   return h(
     'div',
     { class: 'stack', style: 'gap:16px' },
@@ -105,26 +104,7 @@ function serverTab(s) {
       'div',
       { class: 'list' },
       row('Always use HTTPS', 'Send visitors to the secure version when a certificate exists.', toggle(s.redirectHttps, saveSetting('redirectHttps', 'Saved ✓'), 'Always use HTTPS')),
-      row(
-        'Snapshots per website',
-        'Copies kept for rollback. One is made before every GitHub deploy.',
-        (keep = h(
-          'select',
-          {
-            class: 'input',
-            style: 'width:auto',
-            onchange: async () => {
-              try {
-                await api('PATCH', '/api/snapshots', { keep: Number(keep.value) });
-                toast('Saved ✓');
-              } catch (err) {
-                toast(err.message, 'bad');
-              }
-            },
-          },
-          [...new Set([3, 5, 10, 20, s.snapshotsKeep])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === s.snapshotsKeep }, `Keep ${n}`)),
-        )),
-      ),
+      infoRow('Snapshots per website', 'The last 2 (one is made before every GitHub deploy)'),
     ),
     h(
       'div',
@@ -182,13 +162,13 @@ function showRestore(up) {
   });
 }
 
-const SHOWN_BACKUPS = 3;
+const SHOWN_BACKUPS = 2;
 
 async function backupsTab() {
   const box = h('div', { class: 'stack', style: 'gap:16px' });
   const load = async () => {
     const { settings: s, backups, running } = await api('GET', '/api/backups');
-    let time, keep, copyTo, nowBtn;
+    let time, copyTo, nowBtn;
     const save = async (patch, btn) => {
       const run = async () => {
         await api('PATCH', '/api/backups', patch);
@@ -216,7 +196,6 @@ async function backupsTab() {
           'div',
           { class: 'form-grid' },
           h('label', { class: 'field' }, 'Time of day', (time = h('input', { class: 'input', type: 'time', value: s.time, onchange: () => save({ time: time.value }) }))),
-          h('label', { class: 'field' }, 'Keep', (keep = h('select', { class: 'input', onchange: () => save({ keep: Number(keep.value) }) }, [...new Set([3, 7, 14, 30, 90, s.keep])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === s.keep }, `Last ${n} backups`))))),
         ),
         h(
           'label',
@@ -224,7 +203,7 @@ async function backupsTab() {
           h('span', {}, 'Also copy to ', h('span', { class: 'hint' }, '(optional — another disk or a network share)')),
           h('div', { class: 'input-row' }, (copyTo = h('input', { class: 'input mono', value: s.copyTo || '', placeholder: '/mnt/backup-disk/autonode' })), h('button', { class: 'btn sm', onclick: (e) => save({ copyTo: copyTo.value }, e.currentTarget) }, 'Save')),
         ),
-        h('p', { class: 'small muted' }, 'Stored in ', h('code', {}, s.folder), '. Backups contain keys and tokens: keep the copy folder private.'),
+        h('p', { class: 'small muted' }, 'Stored in ', h('code', {}, s.folder), `. Only the last ${s.keep} backups are kept (made by you or scheduled), here and in the copy folder. Backups contain keys and tokens: keep the copy folder private.`),
       ),
       h(
         'div',
@@ -343,7 +322,7 @@ async function storageTab() {
         h(
           'div',
           { class: 'list' },
-          row('Snapshots', ['Copies of each website for rollback. Choose how many to keep in ', h('a', { href: '#/settings/server' }, 'Web Server'), '.'], amount(fmtBytes(r.usage.snapshots))),
+          row('Snapshots', 'Copies of each website for rollback (the last 2 of each).', amount(fmtBytes(r.usage.snapshots))),
           row('Saved backups', ['Scheduled backups are removed by age; ones you made stay until you delete them in ', h('a', { href: '#/settings/backups' }, 'Backups'), '.'], amount(fmtBytes(r.usage.backups))),
           row('Rescued files', "Copies of files an update kept or replaced. The last 20 per website are kept; view or delete them on each website's Deploys tab.", amount(fmtBytes(r.usage.rescued))),
         ),

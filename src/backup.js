@@ -189,9 +189,13 @@ export function listStored() {
     .sort((a, b) => b.at.localeCompare(a.at));
 }
 
+/** At most this many backups are stored, whatever older settings asked for. */
+export const MAX_BACKUPS = 2;
+const keepCount = () => Math.max(1, Math.min(MAX_BACKUPS, Number(config.get().backups.keep) || MAX_BACKUPS));
+
 export function scheduleSettings() {
   const b = config.get().backups;
-  return { enabled: b.enabled, time: b.time, keep: b.keep, copyTo: b.copyTo, lastRun: b.lastRun, lastOk: b.lastOk, lastError: b.lastError, lastFile: b.lastFile, folder: config.paths.backupsDir };
+  return { enabled: b.enabled, time: b.time, keep: keepCount(), copyTo: b.copyTo, lastRun: b.lastRun, lastOk: b.lastOk, lastError: b.lastError, lastFile: b.lastFile, folder: config.paths.backupsDir };
 }
 
 export function setSchedule(patch = {}) {
@@ -203,7 +207,7 @@ export function setSchedule(patch = {}) {
   }
   if (patch.keep != null) {
     const k = Number(patch.keep);
-    if (!Number.isInteger(k) || k < 1 || k > 365) throw new HttpError(400, 'Keep between 1 and 365 backups.');
+    if (!Number.isInteger(k) || k < 1 || k > MAX_BACKUPS) throw new HttpError(400, `Keep between 1 and ${MAX_BACKUPS} backups.`);
     next.keep = k;
   }
   if (patch.copyTo != null) {
@@ -246,12 +250,12 @@ export function runNow({ kind = 'manual' } = {}) {
         fs.copyFileSync(file, path.join(copyTo, name));
         copied = path.join(copyTo, name);
       }
-      // Keep the newest N of each kind (manual backups are never removed by the schedule).
-      const keep = config.get().backups.keep;
-      for (const old of listStored().filter((b) => b.kind === 'scheduled').slice(keep)) fs.rmSync(path.join(config.paths.backupsDir, old.name), { force: true });
+      // Keep only the newest backups, manual and scheduled together.
+      const keep = keepCount();
+      for (const old of listStored().slice(keep)) fs.rmSync(path.join(config.paths.backupsDir, old.name), { force: true });
       if (copyTo) {
         try {
-          const extra = fs.readdirSync(copyTo).filter((n) => STORED_RE.test(n) && n.endsWith('-auto.tar.gz')).sort().reverse();
+          const extra = fs.readdirSync(copyTo).filter((n) => STORED_RE.test(n)).sort().reverse();
           for (const old of extra.slice(keep)) fs.rmSync(path.join(copyTo, old), { force: true });
         } catch {}
       }

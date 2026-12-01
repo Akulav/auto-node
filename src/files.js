@@ -144,6 +144,26 @@ export function list(name, rel) {
     .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'dir' ? -1 : 1));
 }
 
+/**
+ * Sizes of the folders directly inside `rel`, as { name: bytes }. Counted in the
+ * background (cached for a minute) so a big node_modules never stalls the server.
+ * Symlinked folders are skipped: they may point outside the website.
+ */
+export async function folderSizes(name, rel) {
+  const { full } = resolveInSite(name, rel);
+  let entries;
+  try {
+    entries = await fs.promises.readdir(full, { withFileTypes: true });
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new HttpError(404, 'Folder not found');
+    if (err.code === 'ENOTDIR') throw new HttpError(400, 'Not a folder');
+    throw err;
+  }
+  const dirs = entries.filter((e) => e.isDirectory());
+  const sizes = await Promise.all(dirs.map((e) => cachedFolderSize(path.join(full, e.name)).catch(() => null)));
+  return Object.fromEntries(dirs.map((e, i) => [e.name, sizes[i]]));
+}
+
 function looksBinary(buf) {
   const n = Math.min(buf.length, 8000);
   for (let i = 0; i < n; i++) if (buf[i] === 0) return true;

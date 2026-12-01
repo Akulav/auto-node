@@ -413,7 +413,7 @@ async function overviewView() {
   return h(
     'div',
     { class: 'page' },
-    pageHead(greet, { eyebrow: new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }), sub: `Here's how ${o.stats.hostname} is doing.` }),
+    pageHead(greet, { eyebrow: new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) }),
     o.dev && notice('warn', h('b', {}, 'Dev mode. '), 'Running safely on this computer: websites run as normal processes and network changes are simulated.'),
     h(
       'div',
@@ -795,9 +795,21 @@ function siteFiles(site) {
       const r = await api('GET', api_(`/files?path=${encodeURIComponent(path)}`));
       cwd = r.path;
       paint(r.entries);
+      loadSizes(r.path, r.entries);
     } catch (err) {
       toast(err.message, 'bad');
     }
+  }
+
+  // Folder sizes take longer to count, so they fill in after the list shows.
+  async function loadSizes(path, entries) {
+    if (!entries.some((e) => e.type === 'dir')) return;
+    try {
+      const { sizes } = await api('GET', api_(`/files/sizes?path=${encodeURIComponent(path)}`));
+      if (cwd !== path || lastEntries !== entries) return;
+      for (const e of entries) if (e.type === 'dir' && sizes[e.name] != null) e.size = sizes[e.name];
+      paint(entries);
+    } catch {}
   }
 
   function paint(entries) {
@@ -827,7 +839,7 @@ function siteFiles(site) {
               by && h('span', { class: 'pill good', title: `Locked by “${by}”: GitHub updates never change or delete it` }, icon('lock'), 'Locked'),
             ),
           ),
-          h('td', { class: 'meta' }, e.type === 'dir' ? '—' : fmtBytes(e.size)),
+          h('td', { class: 'meta' }, e.size != null ? fmtBytes(e.size) : e.type === 'dir' ? '…' : '—'),
           h('td', { class: 'meta opt' }, e.mtime ? fmtAgo(e.mtime) : ''),
           h(
             'td',

@@ -4,7 +4,7 @@ import path from 'node:path';
 import * as config from './config.js';
 import { HttpError, readJsonFile, writeFileAtomic } from './util.js';
 
-export const KEEP = 3;
+export const KEEP = 2;
 const MAX_LOG = 512 * 1024;
 const listFile = (name) => path.join(config.paths.historyDir, `${name}.json`);
 const logDir = (name) => path.join(config.paths.historyDir, name);
