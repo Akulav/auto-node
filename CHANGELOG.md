@@ -4,6 +4,24 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-11
+
+### Added
+
+- **Folder sizes in Files:** each folder shows its total size, counted in the background and cached.
+
+### Changed
+
+- **Domains shows when your home address is already fixed:** "This computer at home" shows a "Fixed" badge instead of "Make it permanent →" once the address is set on the Network page.
+- **Deploy history, snapshots and backups keep the last 2** (manual and scheduled backups alike). The "Keep N" pickers in Settings are now plain text.
+- **Tidier layout:** headings side by side line up, tab rows start at the page edge, buttons next to text boxes match their height, buttons at the end of list rows share a width, and health badges are the same width. The Domains page gets a "Connections" heading; the website Storage card keeps sizes on one line and stacks its clean-up buttons.
+- Removed the "Here's how <host> is doing" line from the Overview.
+
+### Fixed
+
+- The website "Short name" field in New Website now checks its format in the browser (its pattern was rejected as invalid).
+- "Sign Out All" works when you click its icon.
+
 ## [1.10.0] - 2026-11-29
 
 ### Security

@@ -439,7 +439,7 @@ async function overviewView() {
           'div',
           { class: 'list' },
           checks.map(([kind, label, text]) =>
-            h('div', { class: 'item' }, h('span', { class: `pill ${kind}` }, h('span', { class: 'dot' }), kind === 'good' ? 'OK' : kind === 'bad' ? 'Problem' : kind === 'warn' ? 'Check' : 'Off'), h('div', { class: 'grow' }, h('div', { class: 'label' }, label), h('div', { class: 'small muted' }, text))),
+            h('div', { class: 'item' }, h('span', { class: `pill fixed-w ${kind}` }, h('span', { class: 'dot' }), kind === 'good' ? 'OK' : kind === 'bad' ? 'Problem' : kind === 'warn' ? 'Check' : 'Off'), h('div', { class: 'grow' }, h('div', { class: 'label' }, label), h('div', { class: 'small muted' }, text))),
           ),
         ),
         h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-bottom:12px' }, 'This computer'), sysKv),
@@ -538,7 +538,7 @@ function newSiteSheet() {
       });
     };
     title = h('input', { class: 'input', placeholder: 'My Blog', oninput: autoName });
-    name = h('input', { class: 'input mono', placeholder: 'my-blog', required: true, pattern: '[a-z0-9]([a-z0-9-]*[a-z0-9])?', oninput: () => (name.dataset.touched = '1') });
+    name = h('input', { class: 'input mono', placeholder: 'my-blog', required: true, pattern: '[a-z0-9]([a-z0-9\\-]*[a-z0-9])?', oninput: () => (name.dataset.touched = '1') });
     repo?.addEventListener('input', autoName);
     return h(
       'form',
@@ -1491,7 +1491,8 @@ const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, 
 const guideSheet = (title, ...body) => sheet((close) => h('div', { class: 'guide' }, h('h2', {}, title), ...body.map((b) => (typeof b === 'function' ? b(close) : b)), h('div',{ class: 'sheet-actions' }, h('button', { class: 'btn primary', onclick: close }, 'Done'))));
 
 async function domainsView() {
-  const [cf, certs] = await Promise.all([api('GET', '/api/cloudflare'), api('GET', '/api/certs')]);
+  const [cf, certs, net] = await Promise.all([api('GET', '/api/cloudflare'), api('GET', '/api/certs'), api('GET', '/api/network').catch(() => null)]);
+  const lanFixed = net?.mode === 'static';
   const zones = cf.zones || [];
   const zoneHasCert = (z) => certs.some((c) => c.names.includes(z.name) || c.names.includes(`*.${z.name}`));
   const routerUrl = cf.lanIp ? `http://${cf.lanIp.replace(/\.\d+$/, '.1')}` : null;
@@ -1705,7 +1706,11 @@ async function domainsView() {
       'div',
       { class: 'card status-strip' },
       statusCell('Your internet address', cf.publicIp || 'Unknown', 'Where visitors reach you'),
-      statusCell('This computer at home', cf.lanIp, h('a', { href: '#/network' }, 'Make it permanent →')),
+      statusCell(
+        'This computer at home',
+        h('span', { class: 'row', style: 'gap:8px' }, h('span', {}, cf.lanIp || 'Unknown'), lanFixed && h('span', { class: 'pill good' }, 'Fixed')),
+        lanFixed ? h('span', {}, 'Address won’t change · ', h('a', { href: '#/network' }, 'Network')) : h('a', { href: '#/network' }, 'Make it permanent →'),
+      ),
       statusCell('Web traffic', h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: `pill ${cf.proxy?.http ? 'good' : 'bad'}` }, `HTTP ${cf.proxy?.http || 'off'}`), h('span', { class: `pill ${cf.proxy?.https ? 'good' : 'bad'}` }, `HTTPS ${cf.proxy?.https || 'off'}`)), portsOk ? 'Ready to receive visitors' : cf.proxy?.httpError || cf.proxy?.httpsError),
     ),
     h(
@@ -1726,7 +1731,7 @@ async function domainsView() {
           step(6, hosts.length > 0, 'Connect a domain to a website', hosts.length ? `${hosts.slice(0, 2).join(', ')}${hosts.length > 2 ? ` and ${hosts.length - 2} more` : ''}.` : 'Website → Domains & Access.', h('a', { class: 'btn sm', href: '#/sites' }, 'Websites')),
         ),
       ),
-      h('div', { class: 'stack', style: 'gap:16px' }, cloudflareCard, certCard),
+      h('div', {}, h('div', { class: 'section-head' }, h('h2', {}, 'Connections'), h('span', { class: 'small muted' }, 'DNS and HTTPS')), h('div', { class: 'stack', style: 'gap:16px' }, cloudflareCard, certCard)),
     ),
   );
 }
@@ -1845,7 +1850,7 @@ function meterRow(label, value, total, hint) {
   return h(
     'div',
     { class: 'item meter-row' },
-    h('div', { class: 'row between' }, h('div', {}, h('div', { class: 'label' }, label), hint && h('div', { class: 'small muted' }, hint)), h('div', { class: 'mono small' }, fmtBytes(value))),
+    h('div', { class: 'row between' }, h('div', {}, h('div', { class: 'label' }, label), hint && h('div', { class: 'small muted' }, hint)), h('div', { class: 'mono small num' }, fmtBytes(value))),
     h('div', { class: 'bar-meter thin' }, h('i', { style: `width:${pct.toFixed(1)}%` })),
   );
 }
@@ -1890,7 +1895,7 @@ function storageCard(site) {
     };
     let b1, b2;
     append(clear(box), [
-      h('div', { class: 'row between', style: 'margin-bottom:4px' }, h('h3', {}, 'Storage'), h('span', { class: 'metric-sub' }, `${fmtBytes(u.total)} in total`)),
+      h('div', { class: 'row', style: 'margin-bottom:4px' }, h('h3', { class: 'grow' }, 'Storage'), h('span', { class: 'metric-sub', style: 'margin:0' }, `${fmtBytes(u.total)} in total`), h('button', { class: 'btn sm ghost', title: 'Measure again', onclick: () => load(true) }, 'Refresh')),
       h(
         'div',
         { class: 'list flat' },
@@ -1902,10 +1907,9 @@ function storageCard(site) {
       ),
       h(
         'div',
-        { class: 'row wrap', style: 'margin-top:12px' },
+        { class: 'stack tight', style: 'margin-top:12px' },
         (b1 = h('button', { class: 'btn sm', disabled: !(rust ? u.target : u.nodeModules), onclick: () => clean(true, b1) }, icon('restart'), rust ? 'Clean & Rebuild' : 'Clean & Reinstall Packages')),
         (b2 = h('button', { class: 'btn sm danger', disabled: !(rust ? u.target : u.nodeModules), onclick: () => clean(false, b2) }, icon('trash'), rust ? 'Delete Build Files' : 'Delete node_modules')),
-        h('button', { class: 'btn sm ghost right', onclick: () => load(true) }, 'Refresh'),
       ),
     ]);
   };

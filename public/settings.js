@@ -434,13 +434,15 @@ function securityTab(s) {
           {
             class: 'btn danger',
             onclick: async (e) => {
+              const btn = e.currentTarget;
               if (!(await confirmSheet({ title: 'Sign out everywhere?', text: 'Every device, including this one, has to sign in again with the password.', ok: 'Sign Out Everywhere', danger: true }))) return;
-              await busy(e.target, async () => {
+              await busy(btn, async () => {
                 await api('POST', '/api/sessions/revoke');
                 location.reload();
               });
             },
           },
+          icon('logout'),
           'Sign Out All',
         ),
       ),
