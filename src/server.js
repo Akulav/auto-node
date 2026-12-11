@@ -23,7 +23,6 @@ import * as activity from './activity.js';
 import * as features from './features.js';
 import * as health from './health.js';
 import * as visitors from './visitors.js';
-import * as tasks from './tasks.js';
 import * as dashtls from './dashtls.js';
 import * as settings from './settings.js';
 import https from 'node:https';
@@ -378,7 +377,7 @@ on('POST', '/api/network', async (req, res, p, body) => network.apply(body));
 
 // Settings tabs: updates, web server, backups, export & import, security, remote access.
 settings.register(on, { q });
-// Snapshots, history, health, traffic, visitors, tasks, disk usage, activity.
+// Snapshots, history, health, traffic, visitors, disk usage, activity.
 features.register(on, { q });
 
 /* ----------------------------------------------------------------- server */
@@ -517,6 +516,9 @@ export async function serve() {
   await proxy.start(deploy.handleHook);
   // Every website needs a data folder it can write to (repairs ones left owned by root).
   for (const s of sites.allSites()) await sites.ensureDataDir(s.name).catch((err) => console.error(`[sites] ${s.name}: could not prepare the data folder: ${err.message}`));
+  // Scheduled tasks were removed in 1.12.0: drop their settings and saved output.
+  fs.rmSync(path.join(config.paths.dataDir, 'tasks'), { recursive: true, force: true });
+  if (sites.allSites().some((s) => s.tasks)) config.update((c) => Object.values(c.sites).forEach((s) => delete s.tasks));
   await restoreChildren(sites.allSites(), sites.detectStartCommand);
   deploy.startAutoUpdates();
   cf.startDdns();
@@ -524,7 +526,6 @@ export async function serve() {
   health.start((name) => deploy.jobStatus(name).running);
   visitors.start();
   activity.startRetention(); // keep 30 days
-  tasks.start();
   backup.startScheduler();
 
   const { port, host } = config.get().dashboard;

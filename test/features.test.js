@@ -12,7 +12,6 @@ process.env.AUTONODE_DATA_DIR = path.join(tmp, 'data');
 
 const config = await import('../src/config.js');
 const sites = await import('../src/sites.js');
-const tasks = await import('../src/tasks.js');
 const traffic = await import('../src/traffic.js');
 const visitors = await import('../src/visitors.js');
 const activity = await import('../src/activity.js');
@@ -40,38 +39,6 @@ test('every site gets a DATA_DIR outside its code folder', () => {
   assert.equal(env.DATA_DIR, sites.siteDataDir('shop'));
   assert.ok(!env.DATA_DIR.startsWith(sites.siteDir('shop')));
   assert.ok(fs.existsSync(env.DATA_DIR));
-});
-
-/* ------------------------------------------------------------------ cron */
-
-test('cron: parse, match and next run', () => {
-  const at = (s) => new Date(s);
-  assert.ok(tasks.cronMatches(tasks.parseCron('0 3 * * *'), at('2026-11-10T03:00:00')));
-  assert.ok(!tasks.cronMatches(tasks.parseCron('0 3 * * *'), at('2026-11-10T03:01:00')));
-  assert.ok(tasks.cronMatches(tasks.parseCron('*/15 * * * *'), at('2026-11-10T10:45:00')));
-  assert.ok(tasks.cronMatches(tasks.parseCron('30 2 * * 1-5'), at('2026-11-13T02:30:00'))); // Friday
-  assert.ok(!tasks.cronMatches(tasks.parseCron('30 2 * * 1-5'), at('2026-11-14T02:30:00'))); // Saturday
-  assert.ok(tasks.cronMatches(tasks.parseCron('0 0 * * 7'), at('2026-11-15T00:00:00'))); // 7 = Sunday
-  assert.ok(tasks.cronMatches(tasks.parseCron('@daily'), at('2026-11-15T00:00:00')));
-  // Both day fields restricted: either matches (classic cron).
-  assert.ok(tasks.cronMatches(tasks.parseCron('0 0 1 * 1'), at('2026-11-16T00:00:00'))); // a Monday, not the 1st
-  assert.equal(tasks.nextRun('0 3 * * *', at('2026-11-10T03:00:00')).getHours(), 3);
-  assert.equal(tasks.nextRun('0 3 * * *', at('2026-11-10T03:00:00')).getDate(), 11);
-  for (const bad of ['', '* * * *', '61 * * * *', '* 24 * * *', 'a b c d e', '*/0 * * * *']) assert.throws(() => tasks.parseCron(bad), undefined, bad);
-});
-
-test('tasks: create, validate, run and keep output', async () => {
-  const t = tasks.create('shop', { name: 'Hello', command: 'node -e "console.log(42)"', schedule: '0 3 * * *' });
-  assert.throws(() => tasks.create('shop', { name: 'x', command: 'echo\nrm', schedule: '@daily' }), /single line/);
-  assert.throws(() => tasks.create('shop', { name: 'x', command: 'echo', schedule: 'nope' }), /schedule/);
-  tasks.run('shop', t.id, 'you');
-  for (let i = 0; i < 200 && tasks.list('shop')[0].running; i++) await new Promise((r) => setTimeout(r, 25));
-  const [listed] = tasks.list('shop');
-  assert.equal(listed.lastRun.ok, true);
-  assert.match(tasks.log('shop', t.id).output, /42/);
-  assert.ok(listed.next);
-  tasks.remove('shop', t.id);
-  assert.equal(tasks.list('shop').length, 0);
 });
 
 /* --------------------------------------------------------------- traffic */

@@ -4,6 +4,18 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-11
+
+### Removed
+
+- **Scheduled tasks.** The Tasks tab, its API routes and the scheduler are gone. On the first start after updating, saved task output and task settings are deleted; past entries in the Activity log stay.
+- The Websites list on Overview. Websites have their own page.
+
+### Changed
+
+- **New Snapshots tab** for each website: Snapshots and Rescued files side by side. Deploys keeps the deploy history (Undo still works), Locked files and Disconnect.
+- **Files:** the list is only as tall as its files, and scrolls only when longer than the window. Files can be dropped anywhere on the tab.
+- On phones, the Overview stat cards are about a third shorter, and every file row's buttons fit on screen.
 ## [1.11.3] - 2026-12-11
 
 ### Changed

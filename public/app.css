@@ -165,7 +165,14 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .metrics-wrap { container-type: inline-size; }
 .grid.metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @container (max-width: 999px) { .grid.metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@container (max-width: 440px) { .grid.metrics { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 440px) {
+  /* One card per row on phones: shorter charts so all four fit in about one screen. */
+  .grid.metrics { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .card.metric-card { padding: 16px; }
+  .metrics .metric-card .gauge-card { margin-bottom: 8px; }
+  .metrics .metric-card .ring { width: 60px; height: 60px; }
+  .metrics .metric-card .spark { height: 40px; }
+}
 .metric-card { display: flex; flex-direction: column; }
 .metric-card .gauge-card { gap: 14px; margin-bottom: 14px; }
 .metric-card .ring { width: 72px; height: 72px; }
@@ -279,16 +286,6 @@ textarea.input { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; 
 .list > .item > .btn { flex: none; min-width: 96px; }
 .list > .item > .btn.sm { min-width: 80px; }
 .list > .item > .btn.icon { min-width: 0; } /* icon-only buttons stay square */
-.task-row { gap: 12px; }
-.task-actions { display: flex; align-items: center; gap: 8px; flex: none; }
-.task-actions > .btn.sm { min-width: 80px; }
-.task-actions > .btn.icon { width: 30px; height: 30px; min-height: 30px; }
-@media (max-width: 760px) {
-  .task-row { flex-wrap: wrap; }
-  .task-row > .switch { order: 1; }
-  .task-actions { order: 2; flex-basis: 100%; padding-left: 48px; }
-  .task-row > .grow > .row { flex-wrap: wrap; row-gap: 4px; }
-}
 .item .chev { color: var(--text-3); width: 14px; height: 14px; flex: none; }
 .app-icon { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; flex: none; color: #fff; font-weight: 600; font-size: 15px; }
 .app-icon svg { width: 20px; height: 20px; }
@@ -477,7 +474,7 @@ ol.steps { padding-left: 18px; margin: 10px 0; display: flex; flex-direction: co
 .files tr:hover .acts .btn, .files .acts .btn:focus { opacity: 1; }
 @media (hover: none) { .files .acts .btn { opacity: 1; } }
 .dropzone { position: relative; }
-.dropzone.drag::after { content: 'Drop files to upload'; position: absolute; inset: 0; border: 2px dashed var(--accent); background: var(--accent-soft); border-radius: var(--radius); display: grid; place-items: center; color: var(--accent); font-weight: 600; font-size: 17px; }
+.dropzone.drag::after { z-index: 5; content: 'Drop files to upload'; position: absolute; inset: 0; border: 2px dashed var(--accent); background: var(--accent-soft); border-radius: var(--radius); display: grid; place-items: center; color: var(--accent); font-weight: 600; font-size: 17px; }
 .progress { height: 4px; background: var(--track); border-radius: 4px; overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--accent); transition: width 0.2s; }
 
@@ -576,6 +573,10 @@ details.more > div { margin-top: 10px; }
   .mobile-bar a.active { color: var(--accent); }
   .mobile-bar svg { width: 24px; height: 24px; }
   .files .meta.opt { display: none; }
+  /* Four row actions plus the size must fit a phone's width. */
+  .files td { padding: 10px 8px; }
+  .files td:first-child { padding-left: 12px; }
+  .files .acts .btn.icon { width: 28px; }
   .sheet { padding: 22px; border-radius: 20px; }
   .terminal { height: 360px; }
 }

@@ -1,7 +1,7 @@
 /**
  * Dashboard API for: snapshots & rollback, deploy history, health checks,
  * traffic rules (www, redirects, maintenance, password), visitor stats,
- * scheduled tasks, disk usage, activity log. (Settings-page routes live in settings.js.)
+ * disk usage, activity log. (Settings-page routes live in settings.js.)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +13,6 @@ import * as history from './history.js';
 import * as health from './health.js';
 import * as traffic from './traffic.js';
 import * as visitors from './visitors.js';
-import * as tasks from './tasks.js';
 import * as activity from './activity.js';
 import * as deploy from './deploy.js';
 import * as cf from './cloudflare.js';
@@ -156,25 +155,6 @@ export function register(on, { q }) {
 
   // Visitors
   on('GET', '/api/sites/:name/visitors', async (req, res, p) => visitors.summary(site(p).name, Number(q(req).get('days')) || 14));
-
-  // Scheduled tasks
-  on('GET', '/api/sites/:name/tasks', async (req, res, p) => ({ tasks: tasks.list(site(p).name) }));
-  on('POST', '/api/sites/:name/tasks', async (req, res, p, body) => tasks.create(site(p).name, body));
-  on('PATCH', '/api/sites/:name/tasks/:id', async (req, res, p, body) => tasks.update(site(p).name, p.id, body));
-  on('DELETE', '/api/sites/:name/tasks/:id', async (req, res, p) => (tasks.remove(site(p).name, p.id), { ok: true }));
-  on('POST', '/api/sites/:name/tasks/:id/run', async (req, res, p) => tasks.run(site(p).name, p.id, 'you'));
-  on('GET', '/api/sites/:name/tasks/:id/log', async (req, res, p) => tasks.log(site(p).name, p.id));
-  on('POST', '/api/cron/preview', async (req, res, p, body) => {
-    const next = [];
-    let from = new Date();
-    for (let i = 0; i < 3; i++) {
-      const n = tasks.nextRun(body.schedule, from);
-      if (!n) break;
-      next.push(n.toISOString());
-      from = n;
-    }
-    return { next };
-  });
 
   // Disk usage & cleanup
   on('GET', '/api/sites/:name/usage', async (req, res, p) => usage(site(p).name, { fresh: q(req).get('fresh') === '1' }));

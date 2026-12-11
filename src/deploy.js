@@ -422,7 +422,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
           const snap = await snapshots.create(name, { reason: `before deploy (${reason})`, commit: job.from });
           if (snap) {
             job.snapshot = snap.id;
-            say(`[${stamp()}] Snapshot saved (${snap.id}) — you can roll back to it from the Deploys tab.\n`);
+            say(`[${stamp()}] Snapshot saved (${snap.id}) — you can roll back to it from the Snapshots tab.\n`);
           }
         } catch (err) {
           say(`[${stamp()}] ⚠ Couldn't take a snapshot first: ${err.message}\n`);

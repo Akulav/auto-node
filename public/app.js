@@ -331,9 +331,8 @@ async function overviewView() {
   const tempSub = h('div', { class: 'metric-sub' });
   const tempCard = h('div', { class: 'card metric-card' });
   const sysKv = h('dl', { class: 'kv' });
-  const sitesList = h('div', { class: 'list' });
 
-  const paint = (st, siteList) => {
+  const paint = (st) => {
     cpuRing.set(st.cpu.percent);
     cpuSub.textContent = `${st.cpu.cores} cores · load ${st.cpu.load[0].toFixed(2)}`;
     cpuSub.title = `Load over 1, 5 and 15 minutes: ${st.cpu.load.map((l) => l.toFixed(2)).join(' · ')}`;
@@ -378,26 +377,10 @@ async function overviewView() {
         .filter(Boolean)
         .flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
     );
-    if (siteList) {
-      clear(sitesList);
-      if (!siteList.length)
-        sitesList.append(h('a', { class: 'item', href: '#/sites/new' }, h('div', { class: 'app-icon', style: { background: 'var(--accent)' } }, icon('plus')), h('div', { class: 'label' }, 'Add your first website'), icon('chev', 'chev')));
-      for (const s of siteList)
-        sitesList.append(
-          h(
-            'a',
-            { class: 'item', href: `#/sites/${s.name}` },
-            siteIcon(s, 36),
-            h('div', { class: 'grow' }, h('div', { class: 'label ellipsis' }, s.title || s.name), h('div', { class: 'small muted ellipsis' }, s.hostnames[0] || `Port ${s.port}`)),
-            statusPill(s.status),
-            icon('chev', 'chev'),
-          ),
-        );
-    }
   };
-  paint(o.stats, o.sites);
+  paint(o.stats);
   state.onLive = (live) => {
-    paint(live.stats, live.sites);
+    paint(live.stats);
     cpuSpark.push({ t: live.stats.time, v: live.stats.cpu.percent });
     memSpark.push({ t: live.stats.time, v: (live.stats.memory.used / live.stats.memory.total) * 100 });
     if (live.stats.disk) diskSpark.push({ t: live.stats.time, v: (live.stats.disk.used / live.stats.disk.total) * 100 });
@@ -427,8 +410,7 @@ async function overviewView() {
         metricCard(tempRing, 'Temperature', tempBig, tempSub, tempSpark, tempCard),
       ),
     ),
-    // Websites run the full width (the list grows); Health (3 checks) and This computer (5 facts) sit side by side, sized alike.
-    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Websites'), h('a', { class: 'btn sm', href: '#/sites/new' }, icon('plus'), 'New')), sitesList),
+    // Health (3 checks) and This computer (5 facts) sit side by side, sized alike. Websites have their own page.
     h(
       'div',
       { class: 'grid cols-2 section' },
@@ -562,7 +544,7 @@ const SITE_TABS = [
   ['visitors', 'Visitors'],
   ['domains', 'Domains & Access'],
   ['github', 'Deploys'],
-  ['tasks', 'Tasks'],
+  ['snapshots', 'Snapshots'],
   ['settings', 'Settings'],
 ];
 
@@ -606,7 +588,7 @@ async function siteView(name, tab = 'overview', sub) {
 
   const body = h('div', { class: 'site-body' });
   const tabs = h('div', { class: 'tabs' }, SITE_TABS.map(([id, label]) => h('a', { href: `#/sites/${name}/${id}`, class: id === tab ? 'on' : '' }, label)));
-  const views = { overview: siteOverview, files: siteFiles, logs: siteLogs, visitors: siteVisitors, domains: siteDomainsAndAccess, github: siteDeploys, tasks: siteTasks, settings: siteSettingsView };
+  const views = { overview: siteOverview, files: siteFiles, logs: siteLogs, visitors: siteVisitors, domains: siteDomainsAndAccess, github: siteDeploys, snapshots: siteSnapshots, settings: siteSettingsView };
   const res = await (views[tab] || siteOverview)(site, (fn) => (tabLive = fn), sub);
   append(body, [res]);
 
@@ -791,7 +773,9 @@ function siteFiles(site) {
   const crumbs = h('div', { class: 'crumbs' });
   const table = h('table', { class: 'files' });
   const progressBox = h('div', { class: 'stack tight' });
-  const dz = h('div', { class: 'card flush dropzone fill' }, table);
+  // Sized to its rows (scrolls only when longer than the window); files can be dropped anywhere on the tab.
+  const dz = h('div', { class: 'card flush shrink' }, table);
+  const wrap = h('div', { class: 'stack dropzone', style: 'gap:14px' });
   const fileInput = h('input', { type: 'file', multiple: true, class: 'hidden', onchange: (e) => uploadFiles([...e.target.files].map((f) => [f.name, f])) });
   const folderInput = h('input', { type: 'file', multiple: true, webkitdirectory: true, class: 'hidden', onchange: (e) => uploadFiles([...e.target.files].map((f) => [f.webkitRelativePath || f.name, f])) });
   const zipInput = h('input', { type: 'file', accept: '.zip', class: 'hidden', onchange: (e) => e.target.files[0] && uploadFiles([[e.target.files[0].name, e.target.files[0]]], { unzip: true }) });
@@ -1010,11 +994,11 @@ function siteFiles(site) {
         next();
       } else resolve([]);
     });
-  dz.addEventListener('dragover', (e) => (e.preventDefault(), dz.classList.add('drag')));
-  dz.addEventListener('dragleave', (e) => e.target === dz && dz.classList.remove('drag'));
-  dz.addEventListener('drop', async (e) => {
+  wrap.addEventListener('dragover', (e) => (e.preventDefault(), wrap.classList.add('drag')));
+  wrap.addEventListener('dragleave', (e) => !wrap.contains(e.relatedTarget) && wrap.classList.remove('drag'));
+  wrap.addEventListener('drop', async (e) => {
     e.preventDefault();
-    dz.classList.remove('drag');
+    wrap.classList.remove('drag');
     const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
     const items = entries.length ? (await Promise.all(entries.map((en) => readEntry(en)))).flat() : [...e.dataTransfer.files].map((f) => [f.name, f]);
     uploadFiles(items);
@@ -1109,9 +1093,7 @@ function siteFiles(site) {
       ),
     ),
   );
-  return h(
-    'div',
-    { class: 'stack', style: 'gap:14px' },
+  return append(wrap, [
     h('div', { class: 'row wrap between' }, areaSeg),
     areaNote,
     h(
@@ -1130,11 +1112,11 @@ function siteFiles(site) {
     ),
     progressBox,
     dz,
-    h('p', { class: 'small muted' }, 'Tip: drag a project folder onto the list. ', h('code', {}, 'node_modules'), ' is skipped — use “Install & Rebuild” on the Overview tab afterwards.'),
+    h('p', { class: 'small muted' }, 'Tip: drag files or a whole project folder anywhere on this tab. ', h('code', {}, 'node_modules'), ' is skipped — use “Install & Rebuild” on the Overview tab afterwards.'),
     fileInput,
     folderInput,
     zipInput,
-  );
+  ]);
 }
 
 /* ------------------------------------------------------------- logs */
@@ -1369,7 +1351,7 @@ async function siteGithub(site) {
               class: 'btn danger',
               onclick: async (e) => {
                 const btn = e.currentTarget;
-                if (!(await confirmSheet({ title: 'Use the GitHub versions?', text: `${files.map((f) => f.path).join(', ')} will be replaced with the version from GitHub. A copy of the current files is saved first — you'll find it under Rescued files on the Deploys tab.`, ok: 'Replace Files', danger: true }))) return;
+                if (!(await confirmSheet({ title: 'Use the GitHub versions?', text: `${files.map((f) => f.path).join(', ')} will be replaced with the version from GitHub. A copy of the current files is saved first — you'll find it under Rescued files on the Snapshots tab.`, ok: 'Replace Files', danger: true }))) return;
                 deployNow({ currentTarget: btn }, 'overwrite');
               },
             },
@@ -2154,24 +2136,25 @@ async function siteDomainsAndAccess(site) {
 
 /* ---- deploys: history + snapshots */
 
+/** Put the website folder back to a snapshot (used by Undo on Deploys and Roll Back on Snapshots). */
+async function restoreSnap(site, id, btn) {
+  const ok = await confirmSheet({
+    title: 'Roll back to this snapshot?',
+    text: 'The website files go back to how they were then, and packages are reinstalled. Locked files and the data folder keep their current content. A snapshot of right now is taken first, so you can undo this.' + (site.git?.autoUpdate ? ' Automatic updates will be paused.' : ''),
+    ok: 'Roll Back',
+  });
+  if (!ok) return;
+  await busy(btn, async () => {
+    const r = await api('POST', `/api/sites/${site.name}/snapshots/${id}/restore`);
+    toast(`Rolled back ✓ — reinstalling and restarting…${r.autoUpdatePaused ? ' Automatic updates paused.' : ''}`);
+    render();
+  });
+}
+
 async function siteDeploys(site) {
   const g = await siteGithub(site);
-  const [{ history }, { snapshots, keep }, { rescued }] = await Promise.all([api('GET', `/api/sites/${site.name}/history`), api('GET', `/api/sites/${site.name}/snapshots`), api('GET', `/api/sites/${site.name}/rescued`)]);
+  const [{ history }, { snapshots }] = await Promise.all([api('GET', `/api/sites/${site.name}/history`), api('GET', `/api/sites/${site.name}/snapshots`)]);
   const snapIds = new Set(snapshots.map((s) => s.id));
-
-  const restoreSnap = async (id, btn) => {
-    const ok = await confirmSheet({
-      title: 'Roll back to this snapshot?',
-      text: 'The website files go back to how they were then, and packages are reinstalled. Locked files and the data folder keep their current content. A snapshot of right now is taken first, so you can undo this.' + (site.git?.autoUpdate ? ' Automatic updates will be paused.' : ''),
-      ok: 'Roll Back',
-    });
-    if (!ok) return;
-    await busy(btn, async () => {
-      const r = await api('POST', `/api/sites/${site.name}/snapshots/${id}/restore`);
-      toast(`Rolled back ✓ — reinstalling and restarting…${r.autoUpdatePaused ? ' Automatic updates paused.' : ''}`);
-      render();
-    });
-  };
 
   const showLog = async (id) => {
     try {
@@ -2196,7 +2179,7 @@ async function siteDeploys(site) {
         h('span', { class: `pill fixed-w ${e.ok ? 'good' : 'bad'}` }, h('span', { class: 'dot' }), e.ok ? 'OK' : 'Failed'),
         h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 'label ellipsis' }, title), h('div', { class: 'small muted ellipsis' }, meta), !e.ok && e.error && h('div', { class: 'small ellipsis', style: 'color:var(--bad)', title: e.error }, e.error)),
         h('button', { class: 'btn sm', onclick: () => showLog(e.id) }, 'Log'),
-        e.snapshot && snapIds.has(e.snapshot) && h('button', { class: 'btn sm', title: 'Put the files back as they were just before this deploy', onclick: (ev) => restoreSnap(e.snapshot, ev.currentTarget) }, 'Undo'),
+        e.snapshot && snapIds.has(e.snapshot) && h('button', { class: 'btn sm', title: 'Put the files back as they were just before this deploy', onclick: (ev) => restoreSnap(site, e.snapshot, ev.currentTarget) }, 'Undo'),
         site.git &&
           e.ok &&
           e.commit &&
@@ -2221,6 +2204,21 @@ async function siteDeploys(site) {
     }),
   );
 
+  // History, locked files and disconnect each run the full width; saved copies live on the Snapshots tab.
+  const historyCard = h(
+    'div',
+    { class: 'card span-2' },
+    h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Deploy history')),
+    h('p', { class: 'muted small', style: 'margin-bottom:12px' }, 'Every deploy and rebuild, with its log. Undo puts the files back as they were just before.'),
+    historyList,
+  );
+  const cards = g.connected ? [historyCard, g.lockCard, g.disconnect] : [historyCard];
+  return h('div', { class: 'stack', style: 'gap:16px' }, ...(g.connected ? g.top : [g.connect]), h('div', { class: 'grid cols-2 card-rows' }, ...cards));
+}
+
+/** Copies kept for rolling back: whole-folder snapshots, and single files a GitHub update kept or replaced. */
+async function siteSnapshots(site) {
+  const [{ snapshots, keep }, { rescued }] = await Promise.all([api('GET', `/api/sites/${site.name}/snapshots`), api('GET', `/api/sites/${site.name}/rescued`)]);
   let snapBtn;
   const snapList = h(
     'div',
@@ -2231,31 +2229,22 @@ async function siteDeploys(site) {
         'div',
         { class: 'item' },
         h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 'label' }, new Date(s.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })), h('div', { class: 'small muted ellipsis' }, `${s.reason}${s.commit ? ` · ${s.commit.hash} ${s.commit.subject}` : ''} · ${fmtBytes(s.size)}`)),
-        h('button', { class: 'btn sm', onclick: (ev) => restoreSnap(s.id, ev.currentTarget) }, 'Roll Back'),
+        h('button', { class: 'btn sm', onclick: (ev) => restoreSnap(site, s.id, ev.currentTarget) }, 'Roll Back'),
         h('button', { class: 'btn icon ghost', title: 'Delete snapshot', style: 'color:var(--bad)', onclick: async () => (await confirmSheet({ title: 'Delete this snapshot?', text: "You won't be able to roll back to it.", ok: 'Delete', danger: true })) && (await api('DELETE', `/api/sites/${site.name}/snapshots/${s.id}`), render()) }, icon('trash')),
       ),
     ),
   );
 
-  // Rows: history across (it has the most to say per line), then the two kinds of saved copies side by side,
-  // then locked files and disconnect across.
-  const historyCard = h(
-    'div',
-    { class: 'card span-2' },
-    h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Deploy history')),
-    h('p', { class: 'muted small', style: 'margin-bottom:12px' }, 'Every deploy and rebuild, with its log. Undo puts the files back as they were just before.'),
-    historyList,
-  );
   const snapCard = h(
     'div',
-    { class: `card ${!g.connected && !rescued.length ? 'span-2' : ''}` },
+    { class: `card ${!site.git && !rescued.length ? 'span-2' : ''}` },
     h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Snapshots'), (snapBtn = h('button', { class: 'btn sm', onclick: () => busy(snapBtn, async () => (await api('POST', `/api/sites/${site.name}/snapshots`), toast('Snapshot saved ✓'), render())) }, icon('box'), 'Take Snapshot'))),
     h('p', { class: 'muted small', style: 'margin-bottom:12px' }, `Copies of the website folder for rolling back, taken before every GitHub deploy. The newest ${keep} are kept.`),
     snapList,
   );
-  const rescuedCard = (g.connected || rescued.length > 0) && rescuedSection(site, rescued);
-  const cards = g.connected ? [historyCard, snapCard, rescuedCard, g.lockCard, g.disconnect] : [historyCard, snapCard, rescuedCard];
-  return h('div', { class: 'stack', style: 'gap:16px' }, ...(g.connected ? g.top : [g.connect]), h('div', { class: 'grid cols-2 card-rows' }, ...cards));
+  // Rescued files only exist for GitHub websites: otherwise snapshots take the whole width.
+  const rescuedCard = (site.git || rescued.length > 0) && rescuedSection(site, rescued);
+  return h('div', { class: 'grid cols-2 card-rows' }, snapCard, rescuedCard);
 }
 
 /** Copies of files saved before a GitHub update kept or replaced them. */
@@ -2331,169 +2320,6 @@ function rescuedSection(site, rescued) {
     h('p', { class: 'muted small', style: 'margin-bottom:12px' }, `Copies of files your website changed, saved before an update kept or replaced them. The newest 20 are kept${rescued.length ? ` · ${fmtBytes(total)} in total` : ''}.`),
     list,
   );
-}
-
-/* ---- scheduled tasks */
-
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-function describeCron(expr) {
-  const e = String(expr).trim();
-  const presets = { '@hourly': 'Every hour', '@daily': 'Every day at 00:00', '@midnight': 'Every day at 00:00', '@weekly': 'Every Sunday at 00:00', '@monthly': 'On the 1st of every month at 00:00' };
-  if (presets[e]) return presets[e];
-  const [mi, hr, dom, mon, dow] = e.split(/\s+/);
-  const at = /^\d+$/.test(mi) && /^\d+$/.test(hr) ? `${hr.padStart(2, '0')}:${mi.padStart(2, '0')}` : null;
-  if (/^\*\/\d+$/.test(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return `Every ${mi.slice(2)} minutes`;
-  if (/^\d+$/.test(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return mi === '0' ? 'Every hour' : `Every hour at :${mi.padStart(2, '0')}`;
-  if (at && dom === '*' && mon === '*' && dow === '*') return `Every day at ${at}`;
-  if (at && dom === '*' && mon === '*' && /^[0-7]$/.test(dow)) return `Every ${WEEKDAYS[Number(dow) % 7]} at ${at}`;
-  if (at && dom === '*' && mon === '*' && dow === '1-5') return `Weekdays at ${at}`;
-  if (at && /^\d+$/.test(dom) && mon === '*' && dow === '*') return `Monthly on day ${dom} at ${at}`;
-  return e;
-}
-
-function taskSheet(site, task, onSaved) {
-  const PRESETS = [
-    ['*/15 * * * *', 'Every 15 minutes'],
-    ['0 * * * *', 'Every hour'],
-    ['0 3 * * *', 'Every day at 03:00'],
-    ['0 9 * * 1', 'Every Monday at 09:00'],
-    ['0 4 1 * *', 'Monthly, 1st at 04:00'],
-    ['custom', 'Custom…'],
-  ];
-  sheet((close) => {
-    let name, command, preset, custom, timeout;
-    const preview = h('div', { class: 'small muted' });
-    const current = task?.schedule || '0 3 * * *';
-    const isPreset = PRESETS.some(([v]) => v === current);
-    const schedule = () => (preset.value === 'custom' ? custom.value.trim() : preset.value);
-    let timer;
-    const refresh = () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        try {
-          const r = await api('POST', '/api/cron/preview', { schedule: schedule() });
-          preview.textContent = r.next.length ? `${describeCron(schedule())} · next: ${r.next.map((d) => new Date(d).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' })).join(', ')}` : 'This schedule never runs.';
-          preview.style.color = '';
-        } catch (err) {
-          preview.textContent = err.message;
-          preview.style.color = 'var(--bad)';
-        }
-      }, 250);
-    };
-    const submit = async (e) => {
-      e.preventDefault();
-      await busy(e.target.querySelector('.primary'), async () => {
-        const body = { name: name.value, command: command.value, schedule: schedule(), timeoutMin: Number(timeout.value) };
-        if (task) await api('PATCH', `/api/sites/${site.name}/tasks/${task.id}`, body);
-        else await api('POST', `/api/sites/${site.name}/tasks`, body);
-        toast(task ? 'Task saved ✓' : 'Task created ✓');
-        close();
-        onSaved();
-      });
-    };
-    const el = h(
-      'form',
-      { onsubmit: submit },
-      h('h2', {}, task ? 'Edit Task' : 'New Task'),
-      h('p', { class: 'muted' }, 'Runs a command in the website folder on a schedule, with the same environment as the website (DATA_DIR, variables).'),
-      h(
-        'div',
-        { class: 'form', style: 'margin-top:16px' },
-        h('label', { class: 'field' }, 'Name', (name = h('input', { class: 'input', value: task?.name || '', placeholder: 'Clean old sessions', required: true }))),
-        h('label', { class: 'field' }, 'Command', (command = h('input', { class: 'input mono', value: task?.command || '', placeholder: 'npm run cleanup', required: true }))),
-        h(
-          'div',
-          { class: 'form-grid' },
-          h('label', { class: 'field' }, 'When', (preset = h('select', { class: 'input', onchange: () => (custom.parentElement.classList.toggle('hidden', preset.value !== 'custom'), refresh()) }, PRESETS.map(([v, l]) => h('option', { value: v, selected: isPreset ? v === current : v === 'custom' }, l))))),
-          h('label', { class: 'field' }, 'Stop after', (timeout = h('select', { class: 'input' }, [5, 15, 30, 60, 120, 240].map((m) => h('option', { value: m, selected: m === (task?.timeoutMin || 30) }, m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`))))),
-        ),
-        h('label', { class: `field ${isPreset ? 'hidden' : ''}` }, h('span', {}, 'Schedule ', h('span', { class: 'hint' }, 'minute hour day month weekday — e.g. 30 2 * * 1-5 = weekdays at 02:30')), (custom = h('input', { class: 'input mono', value: isPreset ? '' : current, placeholder: '0 3 * * *', oninput: refresh }))),
-        preview,
-      ),
-      h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn primary' }, task ? 'Save' : 'Create Task')),
-    );
-    refresh();
-    return el;
-  });
-}
-
-async function siteTasks(site) {
-  const wrap = h('div', { class: 'stack', style: 'gap:16px' });
-  const listBox = h('div', { class: 'list shrink' });
-  const paint = async () => {
-    const { tasks } = await api('GET', `/api/sites/${site.name}/tasks`);
-    clear(listBox);
-    if (!tasks.length)
-      listBox.append(h('div', { class: 'item' }, h('div', { class: 'app-icon', style: { background: 'var(--surface-3)' } }, icon('calendar')), h('div', { class: 'grow' }, h('div', { class: 'label' }, 'No tasks yet'), h('div', { class: 'small muted' }, 'Examples: clear a cache every night, send a weekly report, back up a database to DATA_DIR.'))));
-    for (const t of tasks) {
-      const last = t.lastRun;
-      listBox.append(
-        // Name and status, then when, then what — the same three lines on every task; actions in fixed columns, switch at the edge.
-        h(
-          'div',
-          { class: 'item task-row' },
-          h('div', { class: 'app-icon', style: { background: t.enabled ? 'linear-gradient(135deg,var(--brand-a),var(--brand-b))' : 'var(--surface-3)' } }, icon('calendar')),
-          h(
-            'div',
-            { class: 'grow', style: 'min-width:0' },
-            h(
-              'div',
-              { class: 'row', style: 'gap:8px;min-width:0' },
-              h('span', { class: 'label ellipsis' }, t.name),
-              t.running
-                ? h('span', { class: 'pill info' }, h('span', { class: 'spin', style: 'width:10px;height:10px' }), 'Running')
-                : last && h('span', { class: `pill ${last.ok ? 'good' : 'bad'}`, title: `Last run ${new Date(last.at).toLocaleString()}` }, h('span', { class: 'dot' }), `${last.ok ? 'OK' : 'Failed'} · ${fmtAgo(last.at)}`),
-            ),
-            h('div', { class: 'small muted ellipsis' }, t.enabled ? `${describeCron(t.schedule)} · next ${t.next ? new Date(t.next).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}` : `Paused · ${describeCron(t.schedule)}`),
-            h('div', { class: 'small muted ellipsis', title: t.command }, h('code', {}, t.command)),
-          ),
-          h(
-            'div',
-            { class: 'task-actions' },
-          h('button', { class: 'btn sm', onclick: async (e) => busy(e.currentTarget, async () => (await api('POST', `/api/sites/${site.name}/tasks/${t.id}/run`), toast('Started ✓'), setTimeout(paint, 800))) }, icon('play'), 'Run Now'),
-          h(
-            'button',
-            {
-              class: 'btn sm',
-              onclick: async () => {
-                const term = h('div', { class: 'terminal' }, 'Loading…');
-                let alive = true;
-                const tick = async () => {
-                  if (!alive) return;
-                  try {
-                    const r = await api('GET', `/api/sites/${site.name}/tasks/${t.id}/log`);
-                    term.textContent = r.output || 'No output yet.';
-                    term.scrollTop = term.scrollHeight;
-                    if (r.running) setTimeout(tick, 1000);
-                  } catch {}
-                };
-                sheet((close) => h('div', {}, h('h2', { style: 'margin-bottom:12px' }, `${t.name} — last output`), term, h('div', { class: 'sheet-actions' }, h('button', { class: 'btn primary', onclick: close }, 'Close'))), { wide: true, onClose: () => (alive = false) });
-                tick();
-              },
-            },
-            icon('terminal'),
-            'Output',
-          ),
-          h('button', { class: 'btn icon ghost', title: 'Edit', 'aria-label': `Edit ${t.name}`, onclick: () => taskSheet(site, t, paint) }, icon('edit')),
-          h('button', { class: 'btn icon ghost', title: 'Delete', 'aria-label': `Delete ${t.name}`, style: 'color:var(--bad)', onclick: async () => (await confirmSheet({ title: `Delete “${t.name}”?`, text: 'The task and its history are removed.', ok: 'Delete', danger: true })) && (await api('DELETE', `/api/sites/${site.name}/tasks/${t.id}`), paint()) }, icon('trash')),
-          ),
-          toggle(t.enabled, async (v, input) => {
-            try {
-              await api('PATCH', `/api/sites/${site.name}/tasks/${t.id}`, { enabled: v });
-              toast(v ? 'Task on' : 'Task paused');
-              paint();
-            } catch (err) {
-              input.checked = !v;
-              toast(err.message, 'bad');
-            }
-          }, `${t.name} on or off`),
-        ),
-      );
-    }
-  };
-  await paint();
-  append(wrap, [h('div', { class: 'row between wrap' }, h('p', { class: 'muted' }, 'Run commands on a schedule, like cron. Output and results are kept for each run.'), h('button', { class: 'btn primary', onclick: () => taskSheet(site, null, paint) }, icon('plus'), 'New Task')), listBox]);
-  return wrap;
 }
 
 /* ---- activity */

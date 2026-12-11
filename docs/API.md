@@ -142,17 +142,12 @@ Backup JSON format: `{ format: "autonode-backup", formatVersion: 1, autonodeVers
 | POST | `/api/sites/:name/health/test` | `{ path }` | One probe now |
 | PATCH | `/api/sites/:name` | `{ health: { enabled, path, interval, failures }, memoryLimitMB }` | |
 
-## Traffic, visitors, tasks, usage
+## Traffic, visitors, usage
 
 | Method | Path | Body / query | Notes |
 | --- | --- | --- | --- |
 | GET / PATCH | `/api/sites/:name/traffic` | `{ www: "off"\|"to-apex"\|"to-www", redirects: [{ from, to, code }], maintenance: { enabled, message }, access: { enabled, username, password } }` | The password hash is never returned |
 | GET | `/api/sites/:name/visitors?days=14` | | `{ days, hours, pages, totals, today }` |
-| GET / POST | `/api/sites/:name/tasks` | `{ name, command, schedule, timeoutMin }` | |
-| PATCH / DELETE | `/api/sites/:name/tasks/:id` | | |
-| POST | `/api/sites/:name/tasks/:id/run` | | Run now |
-| GET | `/api/sites/:name/tasks/:id/log` | | `{ running, output }` |
-| POST | `/api/cron/preview` | `{ schedule }` | Next 3 run times |
 | GET | `/api/sites/:name/usage?fresh=1` | | `{ code, nodeModules, git, data, snapshots, total }` bytes |
 | POST | `/api/sites/:name/clean` | `{ reinstall }` | Delete `node_modules`, or `target/` for a Rust site (and reinstall / rebuild) |
 

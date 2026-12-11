@@ -50,7 +50,6 @@ The websites themselves are **separate systemd services**, so they keep serving 
 | `src/health.js` | Health-check loop: probe `127.0.0.1:port/path`, restart after N failures, startup grace and cooldown |
 | `src/traffic.js` | www handling, redirects, maintenance page, password protection (scrypt + cache + lockout) |
 | `src/visitors.js` | Visitor stats: hourly/daily buckets, daily-salted visitor hashes, bot filter |
-| `src/tasks.js` | Cron parser and per-site scheduled tasks |
 | `src/dashtls.js` | Self-signed certificate for the dashboard; the dashboard port sniffs the first byte to serve HTTP and HTTPS |
 | `src/icons.js` | Finds each website's favicon (files, `index.html` links, then the live site) with byte-level type detection |
 | `src/locks.js` | Locked files: patterns that GitHub updates never modify or delete |
@@ -76,7 +75,7 @@ The start command is auto-detected unless set:
 - **Node.js:** `npm start` if `package.json` has a start script, else `node <main>`, else the first of `server.js`, `index.js`, `app.js`, …
 - **Rust:** `./target/release/<binary>`. The binary is `[package] default-run`, else a `[[bin]]` named like the package, else the first `[[bin]]`, else `[package] name`. `Cargo.toml` is untrusted, so it is read by a small line-based reader (no dependencies) and the name must match `^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$` before it can go into the root-written start script. If no name is found (e.g. a bare workspace) the site refuses to start and asks for a Start command.
 
-Every site gets the `autonode` user's `~/.cargo/bin` (`/var/lib/autonode/home/.cargo/bin`, where rustup installs) on its `PATH`, after Node's own folder, for builds, tasks and the running site — so a project with both `package.json` and `Cargo.toml`, or custom commands that call cargo, find it too. Before the install/build steps of a Rust site, or of any site whose start/install/build command calls `cargo`, `rust.ensureToolchain()` makes sure it can be built: as root it installs missing build tools with the package manager (C compiler, `make`, `pkg-config`, OpenSSL headers; apt/dnf/pacman/zypper), and if there is no `cargo` it downloads `rustup-init` for this processor from `static.rust-lang.org`, checks its SHA-256, and runs it as the `autonode` user (`-y --profile minimal --no-modify-path`). A rustup without a working toolchain gets `stable` back. Nothing is installed in dev mode. A missing C compiler or a failed Rust install stops the deploy with a sentence saying what to do; other missing tools are only a warning.
+Every site gets the `autonode` user's `~/.cargo/bin` (`/var/lib/autonode/home/.cargo/bin`, where rustup installs) on its `PATH`, after Node's own folder, for builds and the running site — so a project with both `package.json` and `Cargo.toml`, or custom commands that call cargo, find it too. Before the install/build steps of a Rust site, or of any site whose start/install/build command calls `cargo`, `rust.ensureToolchain()` makes sure it can be built: as root it installs missing build tools with the package manager (C compiler, `make`, `pkg-config`, OpenSSL headers; apt/dnf/pacman/zypper), and if there is no `cargo` it downloads `rustup-init` for this processor from `static.rust-lang.org`, checks its SHA-256, and runs it as the `autonode` user (`-y --profile minimal --no-modify-path`). A rustup without a working toolchain gets `stable` back. Nothing is installed in dev mode. A missing C compiler or a failed Rust install stops the deploy with a sentence saying what to do; other missing tools are only a warning.
 
 ## Deploys
 
@@ -116,7 +115,7 @@ Triggers: the dashboard button, the auto-update loop (polls every N minutes), an
 
 ## Data reliability
 
-- `config.json` and every state file (deploy history, task runs, visitor stats, snapshot metadata, certificates) are written with `writeFileAtomic()`: temp file → `fsync` → rename → `fsync` of the folder, so a crash or power cut leaves the old or the new version, never half a file.
+- `config.json` and every state file (deploy history, visitor stats, snapshot metadata, certificates) are written with `writeFileAtomic()`: temp file → `fsync` → rename → `fsync` of the folder, so a crash or power cut leaves the old or the new version, never half a file.
 - Before each config save the current file is kept as `config.json.bak`. If `config.json` can't be parsed at startup, AutoNode restores the `.bak`, keeps the damaged file as `config.json.damaged-<time>`, and logs it.
 - `config.update()` is all-or-nothing: if the change throws or the disk is full, the in-memory settings are rolled back too.
 - Damaged visitor-stat files are set aside instead of being overwritten; deleting a website also clears its in-memory stats, health state, icon and disk-usage caches.

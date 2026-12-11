@@ -33,7 +33,6 @@ export const paths = {
   historyDir: path.join(dataDir, 'history'),
   backupsDir: path.join(dataDir, 'backups'),
   visitorsDir: path.join(dataDir, 'visitors'),
-  tasksDir: path.join(dataDir, 'tasks'),
   activityFile: path.join(dataDir, 'activity.log'),
   unitDir: DEV ? path.join(devRoot, 'systemd') : '/etc/systemd/system',
 };
@@ -63,7 +62,7 @@ export const revision = () => rev;
 
 function ensureDirs() {
   const all = [paths.configDir, paths.certsDir, paths.envDir, paths.dataDir, paths.sitesDir, paths.runDir, paths.homeDir, paths.tmpDir, paths.siteDataRoot];
-  const rootOnly = [paths.snapshotsDir, paths.rescuedDir, paths.historyDir, paths.backupsDir, paths.visitorsDir, paths.tasksDir];
+  const rootOnly = [paths.snapshotsDir, paths.rescuedDir, paths.historyDir, paths.backupsDir, paths.visitorsDir];
   for (const d of [...all, ...rootOnly]) fs.mkdirSync(d, { recursive: true });
   try {
     fs.chmodSync(paths.configDir, 0o700); // secrets: root only

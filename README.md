@@ -43,10 +43,9 @@ Your websites, your server: domains, HTTPS, GitHub deploys, files, logs and live
 | **Health checks & limits** | AutoNode pings each site and restarts it if it stops answering, even when the process still looks alive. Optional memory cap per site so one leaking app can't slow the others. |
 | **Visitor stats** | Visitors, requests, errors, bandwidth and top pages per site, counted by the proxy. No cookies, no tracking scripts, no IP addresses stored; bots counted separately. |
 | **Traffic rules** | `www` ↔ apex handling, custom redirects (`/old` → `/new`, `/blog/*` → `/news/*`), maintenance mode with a "Back soon" page, and password protection for staging or private sites. |
-| **Scheduled tasks** | Cron-style jobs per site (`0 3 * * *`, `@daily`…), run as the site user with its environment, with output and history for every run. |
 | **Disk usage** | See how much each site uses (code, packages or Rust build files, git, data, snapshots) and clean or reinstall `node_modules` — or clean and rebuild a Rust site's `target/` — in one click. |
 | **Automatic backups** | Nightly full backups, keeping the last N, optionally copied to another disk or network share. Download or restore any of them from Settings. |
-| **Activity log** | Who did what, and when: dashboard changes, deploys, health-check restarts, backups, tasks and sign-ins (including failed ones). |
+| **Activity log** | Who did what, and when: dashboard changes, deploys, health-check restarts, backups and sign-ins (including failed ones). |
 | **Network** | See your IP, router and DNS. Switch to a fixed (static) IP from the dashboard — NetworkManager and netplan supported. |
 | **Backup & restore** | Export all settings (websites, domains, env vars, certificates, Cloudflare) as one `.json`, or everything including website files as a `.tar.gz`. Import on any machine to restore or migrate — with a preview before anything changes. |
 | **Self-updating** | AutoNode checks its own repository and updates itself (optionally automatically). |
@@ -159,7 +158,6 @@ Everything AutoNode stores lives in two folders:
   history/          deploy history and logs (root only)
   backups/          automatic and manual full backups (root only)
   visitors/         visitor stats per site (root only, no IP addresses)
-  tasks/            scheduled task output (root only)
   activity.log      activity log (root only)
   run/              generated start scripts
   home/             the site user's home: npm cache, and Rust (~/.cargo, ~/.rustup) if installed

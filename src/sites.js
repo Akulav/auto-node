@@ -266,7 +266,7 @@ export async function deleteSite(name) {
   await runner().remove(name);
   fs.rmSync(siteDir(name), { recursive: true, force: true });
   fs.rmSync(siteDataDir(name), { recursive: true, force: true });
-  for (const d of [config.paths.snapshotsDir, config.paths.rescuedDir, config.paths.historyDir, config.paths.tasksDir]) fs.rmSync(path.join(d, name), { recursive: true, force: true });
+  for (const d of [config.paths.snapshotsDir, config.paths.rescuedDir, config.paths.historyDir]) fs.rmSync(path.join(d, name), { recursive: true, force: true });
   for (const f of [path.join(config.paths.historyDir, `${name}.json`), path.join(config.paths.visitorsDir, `${name}.json`)]) fs.rmSync(f, { force: true });
   config.update((c) => {
     delete c.sites[name];
@@ -274,14 +274,14 @@ export async function deleteSite(name) {
 }
 
 /** Run a shell command inside a site folder as the site user, streaming output. */
-export async function runInSite(name, command, onData, { timeoutMs = 30 * 60_000, task = false } = {}) {
+export async function runInSite(name, command, onData, { timeoutMs = 30 * 60_000 } = {}) {
   const ids = await siteUser();
   const site = getSite(name);
   await ensureDataDir(name);
   // Don't hand the root daemon's own environment to website build commands.
   const base = config.DEV ? process.env : { LANG: process.env.LANG || 'C.UTF-8' };
-  // Builds need devDependencies (development); scheduled tasks run like the live site.
-  const env = { ...base, ...siteEnv(site), ...(task ? {} : { NODE_ENV: 'development' }), npm_config_cache: path.join(config.paths.homeDir, '.npm') };
+  // Builds need devDependencies.
+  const env = { ...base, ...siteEnv(site), NODE_ENV: 'development', npm_config_cache: path.join(config.paths.homeDir, '.npm') };
   if (config.DEV) env.PATH = process.env.PATH;
   onData?.(`$ ${command}\n`);
   const r = await run(command, [], { cwd: siteDir(name), env, shell: config.DEV ? true : '/bin/sh', uid: ids?.uid, gid: ids?.gid, onData, timeout: timeoutMs });
