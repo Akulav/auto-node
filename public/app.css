@@ -278,6 +278,17 @@ textarea.input { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; 
 .item .value { color: var(--text-3); margin-left: auto; text-align: right; min-width: 0; }
 .list > .item > .btn { flex: none; min-width: 96px; }
 .list > .item > .btn.sm { min-width: 80px; }
+.list > .item > .btn.icon { min-width: 0; } /* icon-only buttons stay square */
+.task-row { gap: 12px; }
+.task-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.task-actions > .btn.sm { min-width: 80px; }
+.task-actions > .btn.icon { width: 30px; height: 30px; min-height: 30px; }
+@media (max-width: 760px) {
+  .task-row { flex-wrap: wrap; }
+  .task-row > .switch { order: 1; }
+  .task-actions { order: 2; flex-basis: 100%; padding-left: 48px; }
+  .task-row > .grow > .row { flex-wrap: wrap; row-gap: 4px; }
+}
 .item .chev { color: var(--text-3); width: 14px; height: 14px; flex: none; }
 .app-icon { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; flex: none; color: #fff; font-weight: 600; font-size: 15px; }
 .app-icon svg { width: 20px; height: 20px; }
@@ -400,6 +411,8 @@ nav.segmented { align-self: flex-start; }
 /* Pages laid out as rows of like-sized cards; .span-2 runs across the row. */
 .card-rows { align-content: start; }
 .grid > .span-2 { grid-column: 1 / -1; }
+/* A setting row inside a card, below a line that runs edge to edge. */
+.card-row { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--border); margin: 16px -20px 0; padding: 14px 20px 0; }
 /* One card split in two, with a line between: no half is ever stretched. */
 .card.halves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 0; }
 .card.halves > * + * { border-left: 1px solid var(--border); padding-left: 28px; margin-left: 28px; }

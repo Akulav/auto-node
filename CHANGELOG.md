@@ -4,6 +4,24 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.11.3] - 2026-12-11
+
+### Changed
+
+- **Deploys tab rearranged into full-width rows and matched pairs:**
+  - The repository card also holds the automatic-update settings.
+  - Deploy history runs the full width. Its detail line no longer repeats itself, and a failed deploy shows its error on its own line.
+  - Snapshots and Rescued files sit side by side.
+  - Locked files runs the full width, so the shortcuts fit on one line.
+  - Disconnect GitHub is a settings row at the bottom.
+  - The connect form puts Repository, Branch and Access token in one row.
+- **Tasks:** each task shows its name and last result, when it runs, and its command on three lines. The buttons are in the same place on every row, the switch sits at the right edge, and on phones the buttons move to a second line.
+
+### Fixed
+
+- Icon-only buttons in lists (edit, delete) are square again; since 1.11.0 they were stretched to the width of text buttons.
+- The paused-update message now points to the Deploys tab (it said "GitHub tab").
+
 ## [1.11.2] - 2026-12-11
 
 ### Changed

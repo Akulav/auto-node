@@ -400,7 +400,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
           });
           const list = blocking.map((c) => `  • ${c.path} (${c.reason === 'changed' ? 'changed on the server' : 'created by the website'})`).join('\n');
           say(`\n${list}\n`);
-          throw new HttpError(409, `Update paused: it would overwrite ${blocking.length} file${blocking.length === 1 ? '' : 's'} the website changed on the server. Choose what to keep on the GitHub tab.`);
+          throw new HttpError(409, `Update paused: it would overwrite ${blocking.length} file${blocking.length === 1 ? '' : 's'} the website changed on the server. Choose what to keep on the Deploys tab.`);
         }
         // Locked files are always kept exactly as they are on the server (even if the update deletes them).
         let keepNow = [...plan.preserve, ...lockedFiles(name, locks)];
