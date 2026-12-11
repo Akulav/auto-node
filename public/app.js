@@ -1467,7 +1467,7 @@ async function siteGithub(site) {
         h('button', { class: 'btn primary', title: 'Download the latest code from GitHub, build it and restart the website', onclick: deployNow }, icon('download'), deployLabel),
       ),
       autoRow,
-      ld && !g.blocked && h('div', { style: 'margin-top:14px' }, ld.ok ? notice('good', h('b', {}, 'Last deploy succeeded '), fmtAgo(ld.at), ld.commit ? ` · ${ld.commit.hash} “${ld.commit.subject}”` : '') : notice('bad', h('b', {}, 'Last deploy failed '), fmtAgo(ld.at), ' — ', ld.error || '')),
+      ld && !g.blocked && h('div', { style: 'margin-top:14px' }, lastDeployNotice(site, ld)),
     ),
     blockedBox,
     updatesBox,
@@ -2136,7 +2136,7 @@ async function siteDomainsAndAccess(site) {
 
 /* ---- deploys: history + snapshots */
 
-/** Put the website folder back to a snapshot (used by Undo on Deploys and Roll Back on Snapshots). */
+/** Put the website folder back to a snapshot. */
 async function restoreSnap(site, id, btn) {
   const ok = await confirmSheet({
     title: 'Roll back to this snapshot?',
@@ -2151,69 +2151,29 @@ async function restoreSnap(site, id, btn) {
   });
 }
 
+/** The repository card's last-deploy line, with that deploy's full log one click away. */
+function lastDeployNotice(site, ld) {
+  const n = ld.ok ? notice('good', h('b', {}, 'Last deploy succeeded '), fmtAgo(ld.at), ld.commit ? ` · ${ld.commit.hash} “${ld.commit.subject}”` : '') : notice('bad', h('b', {}, 'Last deploy failed '), fmtAgo(ld.at), ' — ', ld.error || '');
+  if (!ld.id) return n;
+  n.classList.add('has-action');
+  n.append(h('button', { class: 'btn sm', onclick: () => showDeployLog(site, ld.id) }, icon('terminal'), 'View Log'));
+  return n;
+}
+
+async function showDeployLog(site, id) {
+  try {
+    const { log } = await api('GET', `/api/sites/${site.name}/history/${id}/log`);
+    sheet((close) => h('div', {}, h('h2', { style: 'margin-bottom:12px' }, 'Deploy log'), h('div', { class: 'terminal' }, log || 'No output.'), h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => copy(log, 'Log copied') }, icon('copy'), 'Copy'), h('button', { class: 'btn primary', onclick: close }, 'Close'))), { wide: true });
+  } catch (err) {
+    toast(err.message, 'bad');
+  }
+}
+
+// Earlier versions are on the Snapshots tab (one is taken before every deploy), so there is no separate history here.
 async function siteDeploys(site) {
   const g = await siteGithub(site);
-  const [{ history }, { snapshots }] = await Promise.all([api('GET', `/api/sites/${site.name}/history`), api('GET', `/api/sites/${site.name}/snapshots`)]);
-  const snapIds = new Set(snapshots.map((s) => s.id));
-
-  const showLog = async (id) => {
-    try {
-      const { log } = await api('GET', `/api/sites/${site.name}/history/${id}/log`);
-      sheet((close) => h('div', {}, h('h2', { style: 'margin-bottom:12px' }, 'Deploy log'), h('div', { class: 'terminal' }, log || 'No output.'), h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => copy(log, 'Log copied') }, icon('copy'), 'Copy'), h('button', { class: 'btn primary', onclick: close }, 'Close'))), { wide: true });
-    } catch (err) {
-      toast(err.message, 'bad');
-    }
-  };
-
-  const historyList = h(
-    'div',
-    { class: 'list', style: 'box-shadow:none' },
-    !history.length && h('div', { class: 'item' }, h('div', { class: 'muted small' }, 'No deploys yet.')),
-    history.map((e) => {
-      const title = e.commit ? h('span', {}, h('code', { class: 'muted' }, e.commit.hash), ' ', e.commit.subject) : e.kind === 'build' ? 'Install & rebuild' : 'Deploy';
-      const by = e.by === 'you' ? 'by you' : e.by;
-      const meta = [fmtAgo(e.at), by, e.reason && e.reason !== e.by && e.reason !== by ? e.reason : null, `${Math.max(1, Math.round((e.durationMs || 0) / 1000))} s`].filter(Boolean).join(' · ');
-      return h(
-        'div',
-        { class: 'item' },
-        h('span', { class: `pill fixed-w ${e.ok ? 'good' : 'bad'}` }, h('span', { class: 'dot' }), e.ok ? 'OK' : 'Failed'),
-        h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 'label ellipsis' }, title), h('div', { class: 'small muted ellipsis' }, meta), !e.ok && e.error && h('div', { class: 'small ellipsis', style: 'color:var(--bad)', title: e.error }, e.error)),
-        h('button', { class: 'btn sm', onclick: () => showLog(e.id) }, 'Log'),
-        e.snapshot && snapIds.has(e.snapshot) && h('button', { class: 'btn sm', title: 'Put the files back as they were just before this deploy', onclick: (ev) => restoreSnap(site, e.snapshot, ev.currentTarget) }, 'Undo'),
-        site.git &&
-          e.ok &&
-          e.commit &&
-          h(
-            'button',
-            {
-              class: 'btn sm',
-              title: 'Deploy exactly this commit again',
-              onclick: async (ev) => {
-                const btn = ev.currentTarget;
-                if (!(await confirmSheet({ title: `Deploy ${e.commit.hash} again?`, text: `“${e.commit.subject}” will be downloaded and deployed. Automatic updates will be paused so this version stays until you turn them back on.`, ok: 'Deploy This Version' }))) return;
-                await busy(btn, async () => {
-                  await api('POST', `/api/sites/${site.name}/deploy`, { ref: e.commit.hash });
-                  toast(`Deploying ${e.commit.hash}…`);
-                  render();
-                });
-              },
-            },
-            'Redeploy',
-          ),
-      );
-    }),
-  );
-
-  // History, locked files and disconnect each run the full width; saved copies live on the Snapshots tab.
-  const historyCard = h(
-    'div',
-    { class: 'card span-2' },
-    h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Deploy history')),
-    h('p', { class: 'muted small', style: 'margin-bottom:12px' }, 'Every deploy and rebuild, with its log. Undo puts the files back as they were just before.'),
-    historyList,
-  );
-  const cards = g.connected ? [historyCard, g.lockCard, g.disconnect] : [historyCard];
-  return h('div', { class: 'stack', style: 'gap:16px' }, ...(g.connected ? g.top : [g.connect]), h('div', { class: 'grid cols-2 card-rows' }, ...cards));
+  if (!g.connected) return h('div', { class: 'stack', style: 'gap:16px' }, g.connect);
+  return h('div', { class: 'stack', style: 'gap:16px' }, ...g.top, h('div', { class: 'grid cols-2 card-rows' }, g.lockCard, g.disconnect));
 }
 
 /** Copies kept for rolling back: whole-folder snapshots, and single files a GitHub update kept or replaced. */

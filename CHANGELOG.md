@@ -4,6 +4,15 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-12
+
+### Removed
+
+- The Deploy history list on the Deploys tab. Snapshots already cover going back to an earlier version (Snapshots tab → Roll Back).
+
+### Changed
+
+- The "Last deploy succeeded / failed" line on the repository card has a **View Log** button that opens that deploy's full log. It appears from the next deploy on.
 ## [1.12.0] - 2026-12-11
 
 ### Removed

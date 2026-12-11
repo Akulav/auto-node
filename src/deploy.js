@@ -475,7 +475,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
       config.update((c) => {
         const s = c.sites[name];
         if (!s?.git) return;
-        s.git.lastDeploy = { at: job.finishedAt, ok: job.ok, error: job.error, reason, commit: head };
+        s.git.lastDeploy = { id: job.id, at: job.finishedAt, ok: job.ok, error: job.error, reason, commit: head };
         if (job.ok) {
           s.git.lastCommit = head;
           s.git.behind = 0;
