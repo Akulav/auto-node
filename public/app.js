@@ -649,11 +649,11 @@ function siteOverview(site, onLive) {
       h(
         'div',
         { class: 'stack', style: 'gap:16px' },
-        h('div', { class: 'card' }, h('h3', { style: 'margin-bottom:12px' }, 'Right now'), kv),
+        h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', {}, 'Right now')), kv),
         h(
           'div',
           { class: 'card' },
-          h('h3', { style: 'margin-bottom:12px' }, 'Addresses'),
+          h('div', { class: 'card-head' }, h('h3', {}, 'Addresses')),
           // One line per address: long domains are cut with "…" (full address on hover), the list scrolls past a few.
           h(
             'div',
@@ -667,7 +667,7 @@ function siteOverview(site, onLive) {
       h(
       'div',
       { class: 'card' },
-      h('h3', { style: 'margin-bottom:12px' }, 'Details'),
+      h('div', { class: 'card-head' }, h('h3', {}, 'Details')),
       h(
         'dl',
         { class: 'kv' },
@@ -682,7 +682,7 @@ function siteOverview(site, onLive) {
       ),
       h(
         'div',
-        { class: 'row wrap', style: 'margin-top:18px' },
+        { class: 'row wrap card-foot' },
         h(
           'button',
           {
@@ -1127,7 +1127,7 @@ async function siteLogs(site) {
   return h(
     'div',
     { class: 'stack' },
-    h('div', { class: 'row between wrap' }, h('div', { class: 'row' }, h('span', { class: 'pill good running' }, h('span', { class: 'dot' }), 'Live'), h('span', { class: 'small muted' }, 'Everything your website prints shows up here.')), h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Auto-scroll'), toggle(true, (v) => (follow = v), 'Auto-scroll'), h('button', { class: 'btn sm', onclick: () => clear(term) }, 'Clear'), h('button', { class: 'btn sm', onclick: () => copy(term.innerText, 'Logs copied') }, icon('copy'), 'Copy'))),
+    h('div', { class: 'row between wrap' }, h('div', { class: 'row' }, h('span', { class: 'pill good running' }, h('span', { class: 'dot' }), 'Live'), h('span', { class: 'small muted' }, 'Everything your website prints shows up here.')), h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Auto-scroll'), toggle(true, (v) => (follow = v), 'Auto-scroll'), h('button', { class: 'btn sm', onclick: () => clear(term) }, icon('trash'), 'Clear'), h('button', { class: 'btn sm', onclick: () => copy(term.innerText, 'Logs copied') }, icon('copy'), 'Copy'))),
     term,
   );
 }
@@ -1862,7 +1862,7 @@ function kindPill(site) {
 
 function storageCard(site) {
   const rust = site.kind === 'rust';
-  const box = h('div', { class: 'card' }, h('div', { class: 'row' }, h('h3', {}, 'Storage'), h('span', { class: 'spin right' })));
+  const box = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', {}, 'Storage'), h('span', { class: 'spin' })));
   const load = async (fresh) => {
     let u;
     try {
@@ -1895,7 +1895,7 @@ function storageCard(site) {
     };
     let b1, b2;
     append(clear(box), [
-      h('div', { class: 'row', style: 'margin-bottom:4px' }, h('h3', { class: 'grow' }, 'Storage'), h('span', { class: 'metric-sub', style: 'margin:0' }, `${fmtBytes(u.total)} in total`), h('button', { class: 'btn sm ghost', title: 'Measure again', onclick: () => load(true) }, 'Refresh')),
+      h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Storage'), h('span', { class: 'metric-sub', style: 'margin:0' }, `${fmtBytes(u.total)} in total`), h('button', { class: 'btn sm ghost', title: 'Measure again', onclick: () => load(true) }, 'Refresh')),
       h(
         'div',
         { class: 'list flat' },
@@ -1907,7 +1907,7 @@ function storageCard(site) {
       ),
       h(
         'div',
-        { class: 'stack tight', style: 'margin-top:12px' },
+        { class: 'stack tight card-foot' },
         (b1 = h('button', { class: 'btn sm', disabled: !(rust ? u.target : u.nodeModules), onclick: () => clean(true, b1) }, icon('restart'), rust ? 'Clean & Rebuild' : 'Clean & Reinstall Packages')),
         (b2 = h('button', { class: 'btn sm danger', disabled: !(rust ? u.target : u.nodeModules), onclick: () => clean(false, b2) }, icon('trash'), rust ? 'Delete Build Files' : 'Delete node_modules')),
       ),
@@ -1951,14 +1951,14 @@ async function siteVisitors(site) {
         h(
           'div',
           { class: 'card' },
-          h('div', { class: 'row between', style: 'margin-bottom:14px' }, h('h3', {}, 'Visitors per day'), h('span', { class: 'small muted' }, `Last ${days} days`)),
+          h('div', { class: 'card-head' }, h('h3', {}, 'Visitors per day'), h('span', { class: 'small muted' }, `Last ${days} days`)),
           barChart(v.days, { value: (p) => p.visitors, label: (p) => dateLabel(p.date), format: (n) => `${fmtNum(n)} visitor${n === 1 ? '' : 's'}`, height: 120, ariaLabel: `Visitors per day for the last ${days} days` }),
           axisRow(v.days.map((p) => dateLabel(p.date))),
         ),
         h(
           'div',
           { class: 'card' },
-          h('h3', { style: 'margin-bottom:14px' }, 'Last 24 hours'),
+          h('div', { class: 'card-head' }, h('h3', {}, 'Requests per hour'), h('span', { class: 'small muted' }, 'Last 24 hours')),
           barChart(v.hours, { value: (p) => p.requests, label: (p) => `${p.hour.slice(11)}:00`, format: (n) => `${fmtNum(n)} request${n === 1 ? '' : 's'}`, height: 120, ariaLabel: 'Requests per hour, last 24 hours' }),
           axisRow(v.hours.map((p) => `${p.hour.slice(11)}:00`)),
         ),
@@ -1966,7 +1966,7 @@ async function siteVisitors(site) {
       h(
           'div',
           { class: 'card shrink' },
-          h('h3', { style: 'margin-bottom:12px' }, 'Top pages'),
+          h('div', { class: 'card-head' }, h('h3', {}, 'Top pages')),
           v.pages.length
             ? h(
                 'div',

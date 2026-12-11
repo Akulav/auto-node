@@ -4,6 +4,12 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-11
+
+### Changed
+
+- **Tidier website pages:** on the Overview the three columns end on one line, with Install & Rebuild and the Storage clean-up buttons at the bottom of their cards, and card titles share one height. In Files the folder name lines up with the list. Logs' Clear button has an icon like Copy. The Visitors hourly chart is titled "Requests per hour" (what it shows) with "Last 24 hours" beside it, like the daily chart. In Settings, Add Variable and Test Now match the size of the buttons beside them.
+
 ## [1.11.0] - 2026-12-11
 
 ### Added

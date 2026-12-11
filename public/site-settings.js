@@ -104,7 +104,7 @@ function envSection(site) {
     h('div', {}, h('h3', {}, 'Environment variables'), h('p', { class: 'muted small' }, 'Secrets like API keys and database URLs. Available to your app as process.env.NAME. PORT and DATA_DIR are set by AutoNode.')),
     rows,
     empty,
-    h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onclick: () => addEnv('', '', true) }, icon('plus'), 'Add Variable'), h('button', { class: 'btn primary right' }, 'Save Variables')),
+    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: () => addEnv('', '', true) }, icon('plus'), 'Add Variable'), h('button', { class: 'btn primary right' }, 'Save Variables')),
   );
 }
 
@@ -131,7 +131,7 @@ async function healthSection(site) {
       h(
         'button',
         {
-          class: 'btn sm',
+          class: 'btn',
           type: 'button',
           onclick: async (e) =>
             busy(e.currentTarget, async () => {
