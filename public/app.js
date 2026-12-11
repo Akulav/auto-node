@@ -330,7 +330,7 @@ async function overviewView() {
   const tempBig = h('div', { class: 'metric-big ellipsis' });
   const tempSub = h('div', { class: 'metric-sub' });
   const tempCard = h('div', { class: 'card metric-card' });
-  const sysKv = h('dl', { class: 'kv' });
+  const sysList = h('div', { class: 'list fill-rows' });
 
   const paint = (st) => {
     cpuRing.set(st.cpu.percent);
@@ -365,7 +365,7 @@ async function overviewView() {
       tempSub.title = o.dev ? 'Temperatures are read on the Linux server, not in dev mode.' : 'This computer reports no temperatures. That is normal on a virtual machine or a cloud server.';
       tempCard.title = '';
     }
-    clear(sysKv).append(
+    clear(sysList).append(
       ...[
         ['Computer', st.hostname],
         ['Address', o.lanIp],
@@ -375,7 +375,7 @@ async function overviewView() {
         ['System', st.platform],
       ]
         .filter(Boolean)
-        .flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
+        .map(([k, v]) => h('div', { class: 'item' }, h('div', { class: 'label' }, k), h('div', { class: 'value ellipsis', title: v }, v))),
     );
   };
   paint(o.stats);
@@ -410,23 +410,23 @@ async function overviewView() {
         metricCard(tempRing, 'Temperature', tempBig, tempSub, tempSpark, tempCard),
       ),
     ),
-    // Health (3 checks) and This computer (5 facts) sit side by side, sized alike. Websites have their own page.
+    // Health and This computer: the same kind of list, side by side, top and bottom edges level (rows share the height).
     h(
       'div',
       { class: 'grid cols-2 section' },
       h(
         'div',
-        {},
+        { class: 'stack-col' },
         h('div', { class: 'section-head' }, h('h2', {}, 'Health')),
         h(
           'div',
-          { class: 'list' },
+          { class: 'list fill-rows' },
           checks.map(([kind, label, text]) =>
             h('div', { class: 'item' }, h('span', { class: `pill fixed-w ${kind}` }, h('span', { class: 'dot' }), kind === 'good' ? 'OK' : kind === 'bad' ? 'Problem' : kind === 'warn' ? 'Check' : 'Off'), h('div', { class: 'grow' }, h('div', { class: 'label' }, label), h('div', { class: 'small muted' }, text))),
           ),
         ),
       ),
-      h('div', { class: 'stack-col' }, h('div', { class: 'section-head' }, h('h2', {}, 'This computer')), h('div', { class: 'card sys-card' }, sysKv)),
+      h('div', { class: 'stack-col' }, h('div', { class: 'section-head' }, h('h2', {}, 'This computer')), sysList),
     ),
   );
 }

@@ -19,7 +19,7 @@ export async function settingsView(tab = 'general') {
     'div',
     { class: 'page settings' },
     pageHead('Settings'),
-    h('div', { class: 'tabs' }, TABS.map(([t, label]) => h('a', { href: `#/settings/${t}`, class: t === id ? 'on' : '' }, label))),
+    h('nav', { class: 'segmented page-seg', 'aria-label': 'Settings' }, TABS.map(([t, label]) => h('a', { href: `#/settings/${t}`, class: t === id ? 'on' : '', 'aria-current': t === id ? 'page' : null }, label))),
     await build(s),
   );
 }

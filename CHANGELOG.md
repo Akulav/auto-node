@@ -4,6 +4,12 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.12.2] - 2026-12-12
+
+### Changed
+
+- **Overview:** Health and This computer are the same kind of list, with their top and bottom edges level.
+- **Settings:** the section buttons are one full-width bar in the same style as the app's other switches, with equal-width buttons and centered labels. On phones the bar scrolls sideways.
 ## [1.12.1] - 2026-12-12
 
 ### Removed
