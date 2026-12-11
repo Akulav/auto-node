@@ -4,6 +4,17 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.11.2] - 2026-12-11
+
+### Changed
+
+- **Cards are arranged to fit instead of being stretched.** Pages now pair cards of similar size in rows, so no card is padded out with empty space:
+  - **Website → Overview:** Right now and Details side by side, then Addresses and a new **Build & packages** card (Install & Rebuild, Reinstall Packages, Delete node_modules, moved out of Details and Storage). Storage fills the right column.
+  - **Website → Domains & Access:** Domains and Redirects (both a list with an add box) share the first row, www address and Maintenance mode the second, and Password protection runs across the bottom. The on/off switches sit in the card titles.
+  - **Overview:** Websites runs the full width; Health and This computer sit side by side below it.
+  - **Network:** the current address and the router details are two halves of one card.
+  - **Settings → Remote Access:** "How to reach it" and "Safer alternative" are stacked.
+
 ## [1.11.1] - 2026-12-11
 
 ### Changed

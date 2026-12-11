@@ -427,10 +427,11 @@ async function overviewView() {
         metricCard(tempRing, 'Temperature', tempBig, tempSub, tempSpark, tempCard),
       ),
     ),
+    // Websites run the full width (the list grows); Health (3 checks) and This computer (5 facts) sit side by side, sized alike.
+    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Websites'), h('a', { class: 'btn sm', href: '#/sites/new' }, icon('plus'), 'New')), sitesList),
     h(
       'div',
       { class: 'grid cols-2 section' },
-      h('div', {}, h('div', { class: 'section-head' }, h('h2', {}, 'Websites'), h('a', { class: 'btn sm', href: '#/sites/new' }, icon('plus'), 'New')), sitesList),
       h(
         'div',
         {},
@@ -442,8 +443,8 @@ async function overviewView() {
             h('div', { class: 'item' }, h('span', { class: `pill fixed-w ${kind}` }, h('span', { class: 'dot' }), kind === 'good' ? 'OK' : kind === 'bad' ? 'Problem' : kind === 'warn' ? 'Check' : 'Off'), h('div', { class: 'grow' }, h('div', { class: 'label' }, label), h('div', { class: 'small muted' }, text))),
           ),
         ),
-        h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-bottom:12px' }, 'This computer'), sysKv),
       ),
+      h('div', { class: 'stack-col' }, h('div', { class: 'section-head' }, h('h2', {}, 'This computer')), h('div', { class: 'card sys-card' }, sysKv)),
     ),
   );
 }
@@ -637,71 +638,101 @@ function siteOverview(site, onLive) {
   onLive((s) => paint(s.status));
   const deployBox = h('div');
   if (site.deploy?.running) watchDeploy(site.name, deployBox);
+  const storage = {}; // Storage and Build talk through this: usage in, reload out.
 
   return h(
     'div',
     { class: 'stack', style: 'gap:16px' },
     site.status.state === 'crashed' && notice('bad', h('b', {}, 'This website keeps crashing. '), 'Open ', h('a', { href: `#/sites/${site.name}/logs` }, 'Logs'), ' to see why.'),
     deployBox,
+    // Row 1: Right now | Details (both six one-line rows). Row 2: Addresses | Build. Storage fills the right column.
     h(
       'div',
       { class: 'overview-grid' },
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', {}, 'Right now')), kv),
       h(
         'div',
-        { class: 'stack', style: 'gap:16px' },
-        h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', {}, 'Right now')), kv),
+        { class: 'card' },
+        h('div', { class: 'card-head' }, h('h3', {}, 'Details')),
+        h(
+          'dl',
+          { class: 'kv' },
+          ...[
+            ['Start command', h('span', { class: 'row', style: 'gap:8px' }, kindPill(site), site.detectedCommand ? h('code', { class: 'ellipsis', title: site.detectedCommand }, site.detectedCommand) : h('span', { class: 'muted' }, 'Not set — see Settings'))],
+            ['Port', site.port],
+            ['Size on disk', fmtBytes(site.size)],
+            ['Source', site.git ? h('span', { class: 'row', style: 'gap:6px' }, icon('github'), h('span', { class: 'ellipsis', title: `${site.git.repo} · ${site.git.branch}` }, `${site.git.repo.replace(/^https:\/\/github.com\//, '').replace(/\.git$/, '')} · ${site.git.branch}`)) : 'Uploaded files'],
+            ['Data folder', h('span', { title: 'Your app finds this folder in the DATA_DIR environment variable' }, h('a', { href: `#/sites/${site.name}/files?area=data` }, 'Open'), h('span', { class: 'muted' }, ' · '), h('code', {}, site.kind === 'rust' ? 'env::var("DATA_DIR")' : 'process.env.DATA_DIR'))],
+            ['Created', new Date(site.createdAt).toLocaleDateString()],
+          ].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
+        ),
+      ),
+      storageCard(site, storage),
+      h(
+        'div',
+        { class: 'card' },
+        h('div', { class: 'card-head' }, h('h3', {}, 'Addresses')),
+        // One line per address: long domains are cut with "…" (full address on hover), the list scrolls past a few.
         h(
           'div',
-          { class: 'card' },
-          h('div', { class: 'card-head' }, h('h3', {}, 'Addresses')),
-          // One line per address: long domains are cut with "…" (full address on hover), the list scrolls past a few.
-          h(
-            'div',
-            { class: 'addr-list' },
-            site.hostnames.map((hn) => h('a', { href: `https://${hn}`, target: '_blank', rel: 'noopener', class: 'addr', title: `https://${hn}` }, icon('globe'), h('span', { class: 'ellipsis' }, hn), !site.certs[hn] && h('span', { class: 'pill warn' }, 'No HTTPS'))),
-            h('a', { href: site.lanUrl, target: '_blank', rel: 'noopener', class: 'addr', title: site.lanUrl }, icon('home'), h('span', { class: 'ellipsis' }, site.lanUrl.replace(/^https?:\/\//, '')), h('span', { class: 'pill' }, 'Home network')),
-          ),
-          !site.hostnames.length && h('a', { class: 'btn sm', href: `#/sites/${site.name}/domains`, style: 'margin-top:12px' }, icon('plus'), 'Connect a domain'),
+          { class: 'addr-list' },
+          site.hostnames.map((hn) => h('a', { href: `https://${hn}`, target: '_blank', rel: 'noopener', class: 'addr', title: `https://${hn}` }, icon('globe'), h('span', { class: 'ellipsis' }, hn), !site.certs[hn] && h('span', { class: 'pill warn' }, 'No HTTPS'))),
+          h('a', { href: site.lanUrl, target: '_blank', rel: 'noopener', class: 'addr', title: site.lanUrl }, icon('home'), h('span', { class: 'ellipsis' }, site.lanUrl.replace(/^https?:\/\//, '')), h('span', { class: 'pill' }, 'Home network')),
         ),
+        !site.hostnames.length && h('a', { class: 'btn sm', href: `#/sites/${site.name}/domains`, style: 'margin-top:12px' }, icon('plus'), 'Connect a domain'),
       ),
-      h(
-      'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, h('h3', {}, 'Details')),
-      h(
-        'dl',
-        { class: 'kv' },
-        ...[
-          ['Start command', h('span', { class: 'row wrap', style: 'gap:8px' }, kindPill(site), site.detectedCommand ? h('code', {}, site.detectedCommand) : h('span', { class: 'muted' }, 'Not found — set one in Settings'))],
-          ['Port', site.port],
-          ['Size on disk', fmtBytes(site.size)],
-          ['Source', site.git ? h('span', { class: 'row' }, icon('github'), site.git.repo.replace(/^https:\/\/github.com\//, '').replace(/\.git$/, ''), ' · ', site.git.branch) : 'Uploaded files'],
-          ['Data folder', h('span', {}, h('a', { href: `#/sites/${site.name}/files?area=data` }, 'Open'), h('span', { class: 'muted' }, ' · your app reads it as '), h('code', {}, site.kind === 'rust' ? 'std::env::var("DATA_DIR")' : 'process.env.DATA_DIR'))],
-          ['Created', new Date(site.createdAt).toLocaleDateString()],
-        ].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
-      ),
-      h(
-        'div',
-        { class: 'row wrap card-foot' },
-        h(
-          'button',
-          {
-            class: 'btn',
-            onclick: async (e) =>
-              busy(e.currentTarget, async () => {
-                await api('POST', `/api/sites/${site.name}/rebuild`);
-                watchDeploy(site.name, deployBox);
-              }),
-          },
-          icon('bolt'),
-          'Install & Rebuild',
-        ),
-        h('span', { class: 'small muted' }, site.kind === 'rust' ? 'Builds the program with cargo and restarts.' : 'Installs packages, runs the build script and restarts.'),
-      ),
-      ),
-      storageCard(site),
+      buildCard(site, deployBox, storage),
     ),
   );
+}
+
+/** Rebuild, reinstall and free-space actions. The clean-up buttons wake up once Storage has measured the website. */
+function buildCard(site, deployBox, storage) {
+  const rust = site.kind === 'rust';
+  const rebuild = h(
+    'button',
+    {
+      class: 'btn sm',
+      title: rust ? 'Builds the program with cargo and restarts.' : 'Installs packages, runs the build script and restarts.',
+      onclick: async (e) =>
+        busy(e.currentTarget, async () => {
+          await api('POST', `/api/sites/${site.name}/rebuild`);
+          watchDeploy(site.name, deployBox);
+        }),
+    },
+    icon('bolt'),
+    rust ? 'Rebuild' : 'Install & Rebuild',
+  );
+  const clean = async (reinstall, btn) => {
+    const ok = await confirmSheet(
+      rust
+        ? {
+            title: reinstall ? 'Clean and rebuild?' : 'Delete build files?',
+            text: reinstall ? 'The target folder is deleted (like “cargo clean”), the program is built from scratch, and the website restarts. The build can take several minutes.' : 'Deletes the target folder to free the space now. The website keeps running, but it needs “Rebuild” before it can start again.',
+            ok: reinstall ? 'Clean & Rebuild' : 'Delete',
+            danger: !reinstall,
+          }
+        : {
+            title: reinstall ? 'Clean and reinstall packages?' : 'Delete node_modules?',
+            text: reinstall ? 'node_modules is deleted, packages are installed fresh, and the website restarts. Useful when packages behave strangely.' : 'Frees the space now. The website keeps running, but it needs “Install & Rebuild” before it can start again.',
+            ok: reinstall ? 'Clean & Reinstall' : 'Delete',
+            danger: !reinstall,
+          },
+    );
+    if (!ok) return;
+    await busy(btn, async () => {
+      const r = await api('POST', `/api/sites/${site.name}/clean`, { reinstall });
+      toast(`Freed ${fmtBytes(r.freed)}${reinstall ? (rust ? ' — rebuilding…' : ' — reinstalling…') : ''}`);
+      storage.reload?.();
+    });
+  };
+  const reinstall = h('button', { class: 'btn sm', disabled: true, title: rust ? 'Deletes the target folder and builds from scratch.' : 'Deletes node_modules and installs packages fresh.', onclick: (e) => clean(true, e.currentTarget) }, icon('restart'), rust ? 'Clean & Rebuild' : 'Reinstall Packages');
+  const remove = h('button', { class: 'btn sm danger span-all', disabled: true, onclick: (e) => clean(false, e.currentTarget) }, icon('trash'), rust ? 'Delete Build Files' : 'Delete node_modules');
+  storage.onUsage = (u) => {
+    const has = !!(rust ? u.target : u.nodeModules);
+    reinstall.disabled = remove.disabled = !has;
+  };
+  return h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', {}, rust ? 'Build' : 'Build & packages')), h('div', { class: 'btn-grid' }, rebuild, reinstall, remove));
 }
 
 /** Show a live deploy/build log until it finishes. */
@@ -1136,10 +1167,10 @@ async function siteLogs(site) {
 
 async function siteDomains(site) {
   const cf = await api('GET', '/api/cloudflare').catch(() => ({ connected: false }));
-  const listBox = h('div', { class: 'list' });
+  const listBox = h('div', { class: 'list', style: 'box-shadow:none' });
   const paint = () => {
     clear(listBox);
-    if (!site.hostnames.length) listBox.append(h('div', { class: 'item' }, h('div', { class: 'muted' }, 'No domains yet. Add one below.')));
+    if (!site.hostnames.length) listBox.append(h('div', { class: 'item' }, h('div', { class: 'muted small' }, 'No domains yet.')));
     for (const hn of site.hostnames) {
       listBox.append(
         h(
@@ -1196,15 +1227,16 @@ async function siteDomains(site) {
         h('li', {}, 'IPv4 address: ', h('b', {}, cf.publicIp || 'your public IP'), '. Keep ', h('b', {}, 'Proxied'), ' (orange cloud) on. Save.'),
       ),
     );
+  // Same shape as the Redirects card beside it: title, line of help, list, add form.
   return h(
     'div',
-    { class: 'stack', style: 'gap:12px' },
-    h('div', { class: 'section-head', style: 'margin-bottom:0' }, h('h2', {}, 'Domains'), site.hostnames.length > 0 && h('span', { class: 'small muted' }, `${site.hostnames.length} connected`)),
+    { class: 'card' },
+    h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Domains'), site.hostnames.length > 0 && h('span', { class: 'small muted' }, `${site.hostnames.length} connected`)),
+    h('p', { class: 'muted small', style: 'margin-bottom:12px' }, 'Addresses this website answers on, like akulav.com or blog.akulav.com.'),
     listBox,
     h(
       'div',
-      { class: 'card' },
-      h('h3', {}, 'Add a domain or subdomain'),
+      {},
       h('form', { class: 'input-row', style: 'margin-top:12px', onsubmit: add }, input, h('button', { class: 'btn primary' }, 'Add')),
       suggestions.length > 0 && h('div', { class: 'row wrap', style: 'margin-top:12px;gap:6px' }, h('span', { class: 'small muted' }, 'Suggestions:'), suggestions.map((s) => h('button', { class: 'btn sm', type: 'button', onclick: () => (input.value = s) }, s))),
       !cf.connected &&
@@ -1791,9 +1823,9 @@ async function networkView() {
     pageHead('Network', { sub: 'Give this computer a fixed address so your domains and bookmarks always find it.' }),
     h(
       'div',
-      { class: 'grid cols-2' },
-      h('div', { class: 'card pad-lg' }, h('div', { class: 'metric-label' }, 'Current address'), h('div', { class: 'metric-big', style: 'margin-top:8px' }, n.address || '—'), h('div', { class: 'row', style: 'margin-top:10px' }, h('span', { class: `pill ${n.mode === 'static' ? 'good' : 'info'}` }, n.mode === 'static' ? 'Fixed' : n.mode === 'dhcp' ? 'Automatic (DHCP)' : 'Unknown'), n.interface && h('span', { class: 'pill' }, n.interface))),
-      h('div', { class: 'card pad-lg' }, h('dl', { class: 'kv' }, ...[['Router', n.gateway], ['DNS', n.dns.join(', ') || '—'], ['Computer name', n.hostname], ['Managed by', { networkmanager: 'NetworkManager', netplan: 'Netplan', demo: 'Simulated (dev mode)' }[n.backend] || 'Not supported']].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v || '—')]))),
+      { class: 'card pad-lg halves' },
+      h('div', {}, h('div', { class: 'metric-label' }, 'Current address'), h('div', { class: 'metric-big', style: 'margin-top:8px' }, n.address || '—'), h('div', { class: 'row', style: 'margin-top:10px' }, h('span', { class: `pill ${n.mode === 'static' ? 'good' : 'info'}` }, n.mode === 'static' ? 'Fixed' : n.mode === 'dhcp' ? 'Automatic (DHCP)' : 'Unknown'), n.interface && h('span', { class: 'pill' }, n.interface))),
+      h('div', {}, h('dl', { class: 'kv' }, ...[['Router', n.gateway], ['DNS', n.dns.join(', ') || '—'], ['Computer name', n.hostname], ['Managed by', { networkmanager: 'NetworkManager', netplan: 'Netplan', demo: 'Simulated (dev mode)' }[n.backend] || 'Not supported']].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v || '—')]))),
     ),
     h(
       'div',
@@ -1860,59 +1892,31 @@ function kindPill(site) {
   return h('span', { class: 'pill', title: site.kind === 'rust' ? 'Built with cargo from Cargo.toml' : 'Runs with Node.js from package.json' }, site.kind === 'rust' ? 'Rust' : 'Node.js');
 }
 
-function storageCard(site) {
+function storageCard(site, hooks = {}) {
   const rust = site.kind === 'rust';
-  const box = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', {}, 'Storage'), h('span', { class: 'spin' })));
+  const box = h('div', { class: 'card storage-card' }, h('div', { class: 'card-head' }, h('h3', {}, 'Storage'), h('span', { class: 'spin' })));
   const load = async (fresh) => {
     let u;
     try {
       u = await api('GET', `/api/sites/${site.name}/usage${fresh ? '?fresh=1' : ''}`);
     } catch (err) {
-      return append(clear(box), [h('h3', {}, 'Storage'), h('p', { class: 'muted small' }, err.message)]);
+      return append(clear(box), [h('div', { class: 'card-head' }, h('h3', {}, 'Storage')), h('p', { class: 'muted small' }, err.message)]);
     }
-    const clean = async (reinstall, btn) => {
-      const ok = await confirmSheet(
-        rust
-          ? {
-              title: reinstall ? 'Clean and rebuild?' : 'Delete build files?',
-              text: reinstall ? 'The target folder is deleted (like “cargo clean”), the program is built from scratch, and the website restarts. The build can take several minutes.' : 'Deletes the target folder to free the space now. The website keeps running, but it needs “Install & Rebuild” before it can start again.',
-              ok: reinstall ? 'Clean & Rebuild' : 'Delete',
-              danger: !reinstall,
-            }
-          : {
-              title: reinstall ? 'Clean and reinstall packages?' : 'Delete node_modules?',
-              text: reinstall ? 'node_modules is deleted, packages are installed fresh, and the website restarts. Useful when packages behave strangely.' : 'Frees the space now. The website keeps running, but it needs “Install & Rebuild” before it can start again.',
-              ok: reinstall ? 'Clean & Reinstall' : 'Delete',
-              danger: !reinstall,
-            },
-      );
-      if (!ok) return;
-      await busy(btn, async () => {
-        const r = await api('POST', `/api/sites/${site.name}/clean`, { reinstall });
-        toast(`Freed ${fmtBytes(r.freed)}${reinstall ? (rust ? ' — rebuilding…' : ' — reinstalling…') : ''}`);
-        load(true);
-      });
-    };
-    let b1, b2;
+    hooks.onUsage?.(u);
     append(clear(box), [
       h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Storage'), h('span', { class: 'metric-sub', style: 'margin:0' }, `${fmtBytes(u.total)} in total`), h('button', { class: 'btn sm ghost', title: 'Measure again', onclick: () => load(true) }, 'Refresh')),
       h(
         'div',
         { class: 'list flat' },
         meterRow('Website files', u.code, u.total, 'Your code and build output'),
-        rust ? meterRow('Build files', u.target, u.total, 'target — cargo rebuilds it any time') : meterRow('Packages', u.nodeModules, u.total, 'node_modules — can be reinstalled any time'),
+        rust ? meterRow('Build files', u.target, u.total, 'target — cargo rebuilds it any time') : meterRow('Packages', u.nodeModules, u.total, 'node_modules — safe to reinstall'),
         meterRow('Git history', u.git, u.total),
         meterRow('Data folder', u.data, u.total, 'Databases and uploads (DATA_DIR)'),
         meterRow('Snapshots', u.snapshots, u.total, 'Copies for rolling back'),
       ),
-      h(
-        'div',
-        { class: 'stack tight card-foot' },
-        (b1 = h('button', { class: 'btn sm', disabled: !(rust ? u.target : u.nodeModules), onclick: () => clean(true, b1) }, icon('restart'), rust ? 'Clean & Rebuild' : 'Clean & Reinstall Packages')),
-        (b2 = h('button', { class: 'btn sm danger', disabled: !(rust ? u.target : u.nodeModules), onclick: () => clean(false, b2) }, icon('trash'), rust ? 'Delete Build Files' : 'Delete node_modules')),
-      ),
     ]);
   };
+  hooks.reload = () => load(true);
   load(false);
   return box;
 }
@@ -2094,38 +2098,34 @@ async function siteDomainsAndAccess(site) {
     });
   };
 
-  // Left column: where the website lives (domains, www). Right column: who gets in and where they go.
-  el.append(
-    h(
+  const wwwCard = h(
       'div',
       { class: 'card' },
-      h('h3', { style: 'margin-bottom:4px' }, 'www address'),
+      h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'www address')),
       h('p', { class: 'muted small', style: 'margin-bottom:12px' }, 'Make both akulav.com and www.akulav.com work, sending visitors to the one you prefer.'),
       apex ? wwwSeg : notice('info', 'Add your main domain (like akulav.com) above to use this.'),
       apex && t.www !== 'off' && h('p', { class: 'small muted', style: 'margin-top:10px' }, 'With Cloudflare connected, AutoNode adds the DNS record for the www address too. A wildcard certificate (*.domain) covers it.'),
-    ),
-  );
-  const access = h(
-    'div',
-    { class: 'stack', style: 'gap:12px' },
-    h('div', { class: 'section-head', style: 'margin-bottom:0' }, h('h2', {}, 'Visitors & redirects')),
-    h(
+    );
+  // Rows of cards that are alike in size: Domains | Redirects (list + add form), www | Maintenance, then Password across.
+  const maintCard = h(
       'div',
       { class: 'card' },
-      h('div', { class: 'row', style: 'align-items:flex-start' }, h('div', { class: 'grow' }, h('h3', {}, 'Maintenance mode'), h('p', { class: 'muted small' }, 'Visitors see a “Back soon” page while you work. Preview (home network) still shows the real site.')), mToggle),
+      h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Maintenance mode'), mToggle),
+      h('p', { class: 'muted small' }, 'Visitors see a “Back soon” page while you work. Preview (home network) still shows the real site.'),
       h('div', { class: 'input-row', style: 'margin-top:12px' }, mMsg, h('button', { class: 'btn sm', onclick: (e) => save({ maintenance: { enabled: t.maintenance.enabled, message: mMsg.value } }, e.currentTarget, 'Message saved ✓') }, 'Save Message')),
-    ),
-    h(
+    );
+  const passCard = h(
       'div',
-      { class: 'card' },
-      h('div', { class: 'row', style: 'align-items:flex-start' }, h('div', { class: 'grow' }, h('h3', {}, 'Password protection'), h('p', { class: 'muted small' }, 'Ask for a username and password before showing the site — great for staging or private sites.')), aToggle),
+      { class: 'card span-2' },
+      h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Password protection'), aToggle),
+      h('p', { class: 'muted small' }, 'Ask for a username and password before showing the site — great for staging or private sites.'),
       accessFields,
       t.access.enabled && !site.hostnames.every((hn) => site.certs[hn]) && h('div', { style: 'margin-top:12px' }, notice('warn', 'Add an HTTPS certificate for this domain so the password is never sent unencrypted.')),
-    ),
-    h(
+    );
+  const redirCard = h(
       'div',
       { class: 'card' },
-      h('h3', { style: 'margin-bottom:4px' }, 'Redirects'),
+      h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Redirects')),
       h('p', { class: 'muted small', style: 'margin-bottom:12px' }, 'Send old addresses to new ones. End with * to move a whole section, e.g. /blog/* → /news/*.'),
       rulesBox,
       h(
@@ -2137,9 +2137,8 @@ async function siteDomainsAndAccess(site) {
         (rCode = h('select', { class: 'input' }, h('option', { value: 301 }, 'Permanent (301)'), h('option', { value: 302 }, 'Temporary (302)'))),
         h('button', { class: 'btn primary' }, 'Add'),
       ),
-    ),
-  );
-  return h('div', { class: 'split' }, el, access);
+    );
+  return h('div', { class: 'grid cols-2 card-rows' }, el, redirCard, wwwCard, maintCard, passCard);
 }
 
 /* ---- deploys: history + snapshots */

@@ -491,9 +491,10 @@ async function remoteTab(s) {
       !r.https && h('div', { style: 'margin-top:14px' }, notice('warn', h('b', {}, 'Turn on the secure dashboard first. '), 'Over the internet your password must be encrypted. ', h('a', { href: '#/settings/security' }, 'Go to Security →'))),
       h('div', { style: 'margin-top:14px' }, status),
     ),
+    // Stacked: the two cards hold very different amounts, so side by side one would be half empty.
     h(
       'div',
-      { class: 'grid cols-2' },
+      { class: 'stack', style: 'gap:16px' },
       h(
         'div',
         { class: 'card pad-lg' },
