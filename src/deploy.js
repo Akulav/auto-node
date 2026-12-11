@@ -58,6 +58,9 @@ async function git(site, args, onData, input) {
   return r.stdout.trim();
 }
 
+// No leading "-": git would read the branch as an option.
+export const BRANCH_RE = /^[\w.][\w./-]{0,199}$/;
+
 export function normalizeRepo(input) {
   let r = String(input || '').trim();
   if (!r) throw new HttpError(400, 'Enter a GitHub repository.');
@@ -84,8 +87,7 @@ export async function connectRepo(name, { repo, branch, token, autoUpdate, inter
     lastCheck: prev.lastCheck || null,
     behind: prev.behind || 0,
   };
-  // No leading "-": git would read the branch as an option.
-  if (!/^[\w.][\w./-]*$/.test(gitCfg.branch)) throw new HttpError(400, 'Invalid branch name.');
+  if (!BRANCH_RE.test(gitCfg.branch)) throw new HttpError(400, 'Invalid branch name.');
   // Verify access before saving.
   // As the site user, like every other git call: root never talks to a server the dashboard typed in.
   const ids = await siteUser();
@@ -574,9 +576,10 @@ export async function handleHook(req, res) {
   let body;
   hookReading++;
   try {
-    body = await readBody(req, 5 * 1024 * 1024);
-  } catch {
-    return sendJson(res, 413, { error: 'too large' });
+    body = await readBody(req, 5 * 1024 * 1024, { timeoutMs: 30_000 });
+  } catch (err) {
+    if (res.writableEnded || req.destroyed) return res.destroy?.();
+    return sendJson(res, err.status === 413 ? 413 : 400, { error: err.status === 413 ? 'too large' : 'bad request' });
   } finally {
     hookReading--;
   }

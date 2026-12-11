@@ -25,7 +25,7 @@ function put(file, hoursOld, content = 'x'.repeat(100)) {
   return file;
 }
 
-test('cleanup finds leftovers, leaves good and recent files alone, and removes only the leftovers', () => {
+test('cleanup finds leftovers, leaves good and recent files alone, and removes only the leftovers', async () => {
   const P = config.paths;
   const snaps = path.join(P.snapshotsDir, 'blog');
   const uploads = path.join(P.tmpDir, 'uploads');
@@ -51,18 +51,18 @@ test('cleanup finds leftovers, leaves good and recent files alone, and removes o
     put(path.join(P.tmpDir, 'upload-456.bin'), 0), // staged for a restore just now
   ];
 
-  const found = cleanup.scan();
+  const found = await cleanup.scan();
   assert.deepEqual(Object.fromEntries(found.groups.map((g) => [g.id, g.count])), { backups: 1, snapshots: 1, orphans: 2, uploads: 1, temp: 2 });
   assert.equal(found.count, 7);
   assert.equal(found.size, 700);
   assert.ok(found.usage.snapshots >= 500 && found.usage.backups >= 300);
 
-  const done = cleanup.clean();
+  const done = await cleanup.clean();
   assert.deepEqual({ removed: done.removed, freed: done.freed, failed: done.failed }, { removed: 7, freed: 700, failed: [] });
   for (const f of [...stale, importDir]) assert.ok(!fs.existsSync(f), `${path.basename(f)} should be gone`);
   for (const f of kept) assert.ok(fs.existsSync(f), `${path.basename(f)} must be kept`);
   assert.ok(fs.existsSync(uploads), 'the uploads folder itself stays');
 
-  assert.equal(cleanup.scan().count, 0);
-  assert.deepEqual(cleanup.clean(), { removed: 0, freed: 0, failed: [] });
+  assert.equal((await cleanup.scan()).count, 0);
+  assert.deepEqual(await cleanup.clean(), { removed: 0, freed: 0, failed: [] });
 });

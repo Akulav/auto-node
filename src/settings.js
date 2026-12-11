@@ -208,7 +208,7 @@ export function register(on, { q }) {
   on('POST', '/api/cleanup', async () => {
     if (backup.isBackupRunning()) throw new HttpError(409, 'A backup is running. Wait for it to finish, then try again.');
     dropExpiredImports();
-    const r = cleanup.clean();
+    const r = await cleanup.clean();
     if (r.removed) activity.record({ action: 'Cleaned up leftover files', detail: `${r.removed} item${r.removed === 1 ? '' : 's'}, ${Math.round(r.freed / 1048576)} MB freed`, by: 'you' });
     return r;
   });

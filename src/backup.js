@@ -18,7 +18,7 @@ import * as config from './config.js';
 import * as certs from './certs.js';
 import { runner } from './runner.js';
 import { siteDir, siteDataDir, siteKind, fixOwnership, allSites, startSite, reservedPorts } from './sites.js';
-import { deploy } from './deploy.js';
+import { deploy, normalizeRepo, BRANCH_RE } from './deploy.js';
 import { HttpError, SITE_NAME_RE, HOSTNAME_RE, ENV_KEY_RE, which } from './util.js';
 
 const FORMAT = 'autonode-backup';
@@ -96,6 +96,15 @@ function validateManifest(m) {
       throw new HttpError(400, `Backup has invalid environment variables for ${name}.`);
     for (const k of ['startCommand', 'installCommand', 'buildCommand']) {
       if (s[k] != null && (typeof s[k] !== 'string' || /[\r\n]/.test(s[k]))) throw new HttpError(400, `Backup has an invalid ${k.replace('Command', '')} command for ${name}.`);
+    }
+    // The branch and address go to git as arguments: hold them to the rules of the Deploys tab.
+    if (s.git != null) {
+      let repoOk = false;
+      try {
+        // Dev mode and tests deploy from local folders; a real server only ever saves https addresses.
+        repoOk = typeof s.git === 'object' && typeof s.git.repo === 'string' && !s.git.repo.startsWith('-') && (config.DEV || normalizeRepo(s.git.repo) === s.git.repo);
+      } catch {}
+      if (!repoOk || typeof s.git.branch !== 'string' || !BRANCH_RE.test(s.git.branch)) throw new HttpError(400, `Backup has an invalid GitHub connection for ${name}.`);
     }
   }
   return m;

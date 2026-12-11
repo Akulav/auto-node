@@ -13,10 +13,15 @@ export class HttpError extends Error {
   }
 }
 
+/** Most output run() keeps per stream when it is also streamed to opts.onData (builds can print hundreds of MB). */
+const MAX_OUTPUT = 4 * 1024 * 1024;
+
 /**
  * Run a command without a shell. Never rejects on non-zero exit;
  * resolves { code, stdout, stderr }. Rejects only if the binary can't be spawned
  * (unless opts.quiet, in which case it resolves with code 127).
+ * With opts.onData (which sees everything), stdout/stderr keep only the last few MB; without it
+ * they are complete, because callers parse them (git file lists can be large).
  */
 export function run(cmd, args = [], opts = {}) {
   return new Promise((resolve, reject) => {
@@ -37,12 +42,13 @@ export function run(cmd, args = [], opts = {}) {
     let stdout = '';
     let stderr = '';
     const timer = opts.timeout ? setTimeout(() => child.kill('SIGKILL'), opts.timeout) : null;
+    const keepTail = (s) => (opts.onData && s.length > MAX_OUTPUT ? s.slice(-MAX_OUTPUT / 2) : s);
     child.stdout.on('data', (d) => {
-      stdout += d;
+      stdout = keepTail(stdout + d);
       opts.onData?.(String(d));
     });
     child.stderr.on('data', (d) => {
-      stderr += d;
+      stderr = keepTail(stderr + d);
       opts.onData?.(String(d));
     });
     if (opts.input != null) child.stdin.end(opts.input);
@@ -90,21 +96,31 @@ export function which(bin) {
   return found;
 }
 
-export function readBody(req, limit = 1024 * 1024) {
+export function readBody(req, limit = 1024 * 1024, { timeoutMs = 0 } = {}) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let done = false;
+    const timer = timeoutMs ? setTimeout(() => req.destroy(new HttpError(408, 'The request took too long.')), timeoutMs) : null;
+    const finish = (fn, v) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      fn(v);
+    };
     req.on('data', (c) => {
       size += c.length;
       if (size > limit) {
-        reject(new HttpError(413, 'Request is too large'));
+        finish(reject, new HttpError(413, 'Request is too large'));
         req.destroy();
         return;
       }
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    req.on('end', () => finish(resolve, Buffer.concat(chunks)));
+    req.on('error', (err) => finish(reject, err));
+    // A client that hangs up mid-body: settle instead of waiting forever.
+    req.on('close', () => finish(reject, new HttpError(400, 'The request was interrupted.')));
   });
 }
 
@@ -205,6 +221,8 @@ export class LineBuffer {
     const parts = (this.partial + text).split(/\r?\n/);
     this.partial = parts.pop();
     for (const p of parts) this.add(p);
+    // Progress bars redraw one line with \r and never end it: don't let it grow without limit.
+    if (this.partial.length > 16 * 1024) this.partial = this.partial.slice(this.partial.lastIndexOf('\r') + 1).slice(-16 * 1024);
   }
   add(line) {
     this.added++;

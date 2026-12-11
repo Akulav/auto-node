@@ -103,7 +103,11 @@ export function maintenancePage(site) {
 
 const scrypt = (pw, salt) => new Promise((res, rej) => crypto.scrypt(pw, salt, 32, { N: 16384, r: 8, p: 1 }, (e, k) => (e ? rej(e) : res(k))));
 const okCache = new Map(); // sha256(site + header) -> expiry
-const failures = new Map(); // ip -> { count, until }
+const failures = new Map(); // ip -> { count, until, last }
+// Each wrong guess costs a scrypt on the shared thread pool (also used for file access): never run many at once.
+const MAX_CHECKS = 4;
+let checking = 0;
+const FAIL_FORGET_MS = 30 * 60_000;
 
 export async function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -114,17 +118,28 @@ export async function hashPassword(password) {
 export async function checkAccess(site, authHeader, ip) {
   const a = site.access;
   if (!a?.enabled) return true;
-  const f = failures.get(ip);
+  let f = failures.get(ip);
+  if (f && Date.now() - f.last > FAIL_FORGET_MS) {
+    failures.delete(ip);
+    f = undefined;
+  }
   if (f && f.until > Date.now()) return 'locked';
   const m = /^Basic\s+(.+)$/i.exec(String(authHeader || ''));
   if (!m) return false;
   const key = crypto.createHash('sha256').update(`${site.name}\0${a.hash}\0${m[1]}`).digest('hex');
   if ((okCache.get(key) || 0) > Date.now()) return true;
+  if (checking >= MAX_CHECKS) return 'locked'; // busy: a flood of guesses gets "try again shortly"
   const decoded = Buffer.from(m[1], 'base64').toString('utf8');
   const i = decoded.indexOf(':');
   const user = i < 0 ? decoded : decoded.slice(0, i);
   const pass = i < 0 ? '' : decoded.slice(i + 1);
-  const got = await scrypt(pass, a.salt);
+  checking++;
+  let got;
+  try {
+    got = await scrypt(pass.slice(0, 1024), a.salt);
+  } finally {
+    checking--;
+  }
   const want = Buffer.from(a.hash, 'hex');
   const ok = user === a.username && got.length === want.length && crypto.timingSafeEqual(got, want);
   if (ok) {
@@ -135,7 +150,7 @@ export async function checkAccess(site, authHeader, ip) {
   }
   if (failures.size > 10_000) failures.clear();
   const count = (f?.count || 0) + 1;
-  failures.set(ip, { count, until: count >= 10 ? Date.now() + 5 * 60_000 : 0 });
+  failures.set(ip, { count, last: Date.now(), until: count >= 10 ? Date.now() + 5 * 60_000 : 0 });
   return false;
 }
 

@@ -4,6 +4,31 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-12
+
+A release focused on safety, reliability and resource use, plus one consistent look for section bars. Scheduled tasks (removed in 1.12.0) and the deploy history list (1.12.1) are gone for good; servers updating from 1.11 or earlier delete the old task data on first start.
+
+### Security
+
+- Creating folders, renaming and deleting in the Files tab run as the website's own user, so a website that swaps a folder for a symlink at the right moment can no longer make AutoNode (root) delete or move files outside it.
+- A folder listing no longer shows the size or date of a file a symlink points to outside the website.
+- Site passwords: at most 4 password checks run at once, so a flood of guesses from the internet can't use up the CPU or slow down file access. Wrong guesses are forgotten after 30 minutes.
+- Deploy webhooks: a sender that is slow to send its body is cut off after 30 seconds instead of holding one of the 8 webhook slots indefinitely.
+- Backups are refused if their GitHub branch or address could be read by git as an option.
+- A setup-code guess with non-ASCII letters is now simply wrong instead of causing a server error.
+
+### Changed
+
+- **Website tabs** use the same full-width bar of equal, centered buttons as Settings. A label longer than its share widens only its own button; on phones the bar scrolls sideways and opens with the current tab in view.
+- Folder listings, and the Storage scan in Settings, read the disk without blocking the server (the same process serves every website).
+- Build and install commands keep at most a few MB of their output in memory (everything still streams to the deploy log), and a progress bar that never ends its line is capped at 16 KB.
+- The certificate for each domain is looked up once and remembered until the certificates change, instead of on every request.
+- A request that is cut off while its body is being read now ends cleanly instead of waiting forever.
+
+### Removed
+
+- Unused code: the blocking folder-size walk, four unused icons and two unused styles.
+
 ## [1.12.2] - 2026-12-12
 
 ### Changed

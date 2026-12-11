@@ -100,8 +100,9 @@ export function revokeAllSessions() {
 export function checkSetupCode(code, ip) {
   const f = checkLockout(ip);
   const expected = config.get().auth.setupCode;
-  const given = String(code || '').trim().toUpperCase();
-  const ok = !!expected && given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+  const given = Buffer.from(String(code || '').trim().toUpperCase());
+  const want = Buffer.from(String(expected || ''));
+  const ok = !!expected && given.length === want.length && crypto.timingSafeEqual(given, want);
   recordResult(ip, f, ok);
   return ok;
 }

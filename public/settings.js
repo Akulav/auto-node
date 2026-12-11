@@ -1,5 +1,5 @@
 /* AutoNode — the Settings page, one small tab per topic. Made by Akulav. */
-import { h, append, clear, icon, fmtBytes, fmtAgo, api, uploadResumable, toast, busy, sheet, confirmSheet, toggle, copyable, notice, siteIcon, pageHead } from './ui.js';
+import { h, append, clear, icon, fmtBytes, fmtAgo, api, uploadResumable, toast, busy, sheet, confirmSheet, toggle, copyable, notice, siteIcon, pageHead, revealActive } from './ui.js';
 
 const TABS = [
   ['general', 'General', generalTab],
@@ -15,11 +15,13 @@ const TABS = [
 export async function settingsView(tab = 'general') {
   const [id, , build] = TABS.find(([t]) => t === tab) || TABS[0];
   const s = await api('GET', '/api/settings');
+  const bar = h('nav', { class: 'segmented page-seg', 'aria-label': 'Settings' }, TABS.map(([t, label]) => h('a', { href: `#/settings/${t}`, class: t === id ? 'on' : '', 'aria-current': t === id ? 'page' : null }, label)));
+  revealActive(bar);
   return h(
     'div',
     { class: 'page settings' },
     pageHead('Settings'),
-    h('nav', { class: 'segmented page-seg', 'aria-label': 'Settings' }, TABS.map(([t, label]) => h('a', { href: `#/settings/${t}`, class: t === id ? 'on' : '', 'aria-current': t === id ? 'page' : null }, label))),
+    bar,
     await build(s),
   );
 }

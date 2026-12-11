@@ -122,25 +122,38 @@ async function replaceFile(root, full, write) {
   }
 }
 
-export function list(name, rel) {
-  const { full } = resolveInSite(name, rel);
+/**
+ * A folder's entries. Stats run in parallel without blocking the server. A symlink whose target
+ * is outside the website shows no size or date: root can read anything, the website must not learn it.
+ */
+export async function list(name, rel) {
+  const { full, root } = resolveInSite(name, rel);
   let entries;
   try {
-    entries = fs.readdirSync(full, { withFileTypes: true });
+    entries = await fs.promises.readdir(full, { withFileTypes: true });
   } catch (err) {
     if (err.code === 'ENOENT') throw new HttpError(404, 'Folder not found');
     if (err.code === 'ENOTDIR') throw new HttpError(400, 'Not a folder');
     throw err;
   }
-  return entries
-    .map((e) => {
-      let st = null;
-      try {
-        st = fs.statSync(path.join(full, e.name));
-      } catch {}
-      const dir = st ? st.isDirectory() : e.isDirectory();
-      return { name: e.name, type: dir ? 'dir' : 'file', size: dir ? null : st?.size ?? 0, mtime: st?.mtime ?? null, heavy: HIDDEN_HEAVY.has(e.name) };
-    })
+  const inside = (p) => p === root || p.startsWith(root + path.sep);
+  const out = [];
+  for (let i = 0; i < entries.length; i += 128) {
+    out.push(
+      ...(await Promise.all(
+        entries.slice(i, i + 128).map(async (e) => {
+          const p = path.join(full, e.name);
+          let st = null;
+          try {
+            if (!e.isSymbolicLink() || inside(await fs.promises.realpath(p))) st = await fs.promises.stat(p);
+          } catch {}
+          const dir = st ? st.isDirectory() : e.isDirectory();
+          return { name: e.name, type: dir ? 'dir' : 'file', size: dir ? null : st?.size ?? null, mtime: st?.mtime ?? null, heavy: HIDDEN_HEAVY.has(e.name) };
+        }),
+      )),
+    );
+  }
+  return out
     .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'dir' ? -1 : 1));
 }
 
@@ -229,23 +242,47 @@ async function chownEach(list) {
   }
 }
 
-export async function mkdir(name, rel) {
-  const { full } = resolveInSite(name, rel);
-  fs.mkdirSync(full, { recursive: true });
-  await fixOwnership(full);
+/**
+ * Folder changes run as the site user on a real server. The website can swap a folder for a
+ * symlink between our path check and the change; as root that could delete or move system files,
+ * as the site user it can only touch what the website could touch anyway. Files left owned by
+ * root (older versions) are handed to the site user once and the change is tried again.
+ * Returns false when there is no site user (dev mode), so the caller does it directly.
+ */
+async function asSiteUser(root, cmd, args, what) {
+  const { siteUser } = await import('./runner.js');
+  const ids = await siteUser();
+  if (!ids) return false;
+  const attempt = () => run(cmd, args, { cwd: root, uid: ids.uid, gid: ids.gid, quiet: true, timeout: 10 * 60_000 });
+  let r = await attempt();
+  if (r.code !== 0 && /permission denied|operation not permitted/i.test(r.stderr)) {
+    await fixOwnership(root);
+    r = await attempt();
+  }
+  if (r.code !== 0) throw new HttpError(400, `Couldn't ${what}: ${r.stderr.trim().split('\n').pop() || `${cmd} failed`}`);
+  return true;
 }
 
-export function remove(name, rel) {
+export async function mkdir(name, rel) {
+  const { full, root } = resolveInSite(name, rel);
+  if (await asSiteUser(root, 'mkdir', ['-p', '--', full], 'create the folder')) return;
+  fs.mkdirSync(full, { recursive: true });
+}
+
+export async function remove(name, rel) {
   const { full, root } = resolveInSite(name, rel);
   if (full === root) throw new HttpError(400, "You can't delete the website folder itself.");
+  if (await asSiteUser(root, 'rm', ['-rf', '--', full], 'delete it')) return;
   fs.rmSync(full, { recursive: true, force: true });
 }
 
-export function rename(name, from, to) {
+export async function rename(name, from, to) {
   const a = resolveInSite(name, from);
   const b = resolveInSite(name, to);
   if (a.full === a.root || b.full === b.root) throw new HttpError(400, 'Invalid path');
   if (fs.existsSync(b.full)) throw new HttpError(409, 'Something with that name already exists.');
+  // -T: never move *into* a folder that appeared at the new name; -n: never replace anything.
+  if (await asSiteUser(a.root, 'mv', ['-T', '-n', '--', a.full, b.full], 'rename it')) return;
   fs.renameSync(a.full, b.full);
 }
 
@@ -281,8 +318,8 @@ export function downloadStream(name, rel) {
 }
 
 /**
- * Like folderSize(), but never blocks: the dashboard and the public proxy share one
- * process, so a synchronous walk of a big node_modules would stall every website.
+ * Total size of a folder, counted without blocking: the dashboard and the public proxy share
+ * one process, so a synchronous walk of a big node_modules would stall every website.
  * Symlinks are never followed. Stops counting after 200 000 entries.
  */
 export async function folderSizeAsync(dir) {
@@ -336,28 +373,4 @@ export async function cachedFolderSize(dir, { fresh = false } = {}) {
 
 export function forgetFolderSize(prefix) {
   for (const k of sizeCache.keys()) if (k === prefix || k.startsWith(prefix + path.sep)) sizeCache.delete(k);
-}
-
-export function folderSize(dir) {
-  let total = 0;
-  const stack = [dir];
-  let count = 0;
-  while (stack.length && count < 200_000) {
-    const d = stack.pop();
-    let entries = [];
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {}
-    for (const e of entries) {
-      count++;
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) stack.push(p);
-      else if (e.isFile()) {
-        try {
-          total += fs.statSync(p).size;
-        } catch {}
-      }
-    }
-  }
-  return total;
 }

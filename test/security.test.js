@@ -131,4 +131,25 @@ test('a backup with bad domains, variable names or multi-line commands is refuse
   await assert.rejects(tryRestore({ env: { 'A=B': '1' } }), /environment variables/);
   await assert.rejects(tryRestore({ startCommand: 'node a.js\nrm -rf /' }), /invalid start command/);
   assert.equal((await tryRestore({ hostnames: ['blog.example.com'] })).sites[0].name, 'x');
+  // The branch and address reach git as arguments.
+  await assert.rejects(tryRestore({ git: { repo: 'https://github.com/a/b.git', branch: '--upload-pack=touch /tmp/x' } }), /GitHub connection/);
+  await assert.rejects(tryRestore({ git: { repo: '--upload-pack=x', branch: 'main' } }), /GitHub connection/);
+  assert.equal((await tryRestore({ git: { repo: 'https://github.com/a/b.git', branch: 'main' } })).sites[0].name, 'x');
+});
+
+test('a setup code guess with non-ASCII letters is just wrong, not a crash', async () => {
+  const auth = await import('../src/auth.js');
+  const config = await import('../src/config.js');
+  const code = config.get().auth.setupCode;
+  if (!code) return; // a password is already set in this run
+  assert.equal(auth.checkSetupCode('Ä'.repeat(code.length), '10.9.9.9'), false);
+  auth.resetLockouts();
+});
+
+test('an endless progress line is capped in memory', async () => {
+  const { LineBuffer } = await import('../src/util.js');
+  const b = new LineBuffer();
+  for (let i = 0; i < 2000; i++) b.push(`\rprogress ${i}% ${'#'.repeat(50)}`);
+  assert.ok(b.partial.length <= 16 * 1024);
+  assert.match(b.partial, /progress 1999%/);
 });

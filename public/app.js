@@ -1,7 +1,7 @@
 /* AutoNode web app — made by Akulav. No build step, no dependencies. */
 import {
   h, append, clear, icon, fmtBytes, fmtPct, fmtDur, fmtAgo, fmtNum, level, api, onUnauthorized, sleep, uploadResumable, toast, busy, copy,
-  sheet, confirmSheet, promptSheet, toggle, copyable, codeBlock, notice, siteIcon, STATE_LABEL, statusPill, pageHead, healthLabel,
+  sheet, confirmSheet, promptSheet, toggle, copyable, codeBlock, notice, siteIcon, STATE_LABEL, statusPill, pageHead, healthLabel, revealActive,
 } from './ui.js';
 import { settingsView } from './settings.js';
 import { siteSettingsView } from './site-settings.js';
@@ -587,7 +587,8 @@ async function siteView(name, tab = 'overview', sub) {
   };
 
   const body = h('div', { class: 'site-body' });
-  const tabs = h('div', { class: 'tabs' }, SITE_TABS.map(([id, label]) => h('a', { href: `#/sites/${name}/${id}`, class: id === tab ? 'on' : '' }, label)));
+  const tabs = h('nav', { class: 'segmented page-seg', 'aria-label': 'Website sections' }, SITE_TABS.map(([id, label]) => h('a', { href: `#/sites/${name}/${id}`, class: id === tab ? 'on' : '', 'aria-current': id === tab ? 'page' : null }, label)));
+  revealActive(tabs);
   const views = { overview: siteOverview, files: siteFiles, logs: siteLogs, visitors: siteVisitors, domains: siteDomainsAndAccess, github: siteDeploys, snapshots: siteSnapshots, settings: siteSettingsView };
   const res = await (views[tab] || siteOverview)(site, (fn) => (tabLive = fn), sub);
   append(body, [res]);

@@ -242,7 +242,7 @@ const sc = (req, p) => files.scope(p.name, q(req).get('area'));
 
 on('GET', '/api/sites/:name/files', async (req, res, p) => {
   const { rel } = files.resolveInSite(sc(req, p), q(req).get('path') || '/');
-  return { path: rel, entries: files.list(sc(req, p), rel) };
+  return { path: rel, entries: await files.list(sc(req, p), rel) };
 });
 on('GET', '/api/sites/:name/files/sizes', async (req, res, p) => ({ sizes: await files.folderSizes(sc(req, p), q(req).get('path') || '/') }));
 on('GET', '/api/sites/:name/file', async (req, res, p) => {
@@ -279,9 +279,9 @@ on('POST', '/api/sites/:name/upload-complete', async (req, res, p, body) => {
   return { ok: true };
 });
 on('POST', '/api/sites/:name/mkdir', async (req, res, p, body) => (await files.mkdir(sc(req, p), body.path), { ok: true }));
-on('POST', '/api/sites/:name/rename', async (req, res, p, body) => (files.rename(sc(req, p), body.from, body.to), { ok: true }));
+on('POST', '/api/sites/:name/rename', async (req, res, p, body) => (await files.rename(sc(req, p), body.from, body.to), { ok: true }));
 on('POST', '/api/sites/:name/unzip', async (req, res, p, body) => (await files.unzip(sc(req, p), body.path), { ok: true }));
-on('DELETE', '/api/sites/:name/files', async (req, res, p) => (files.remove(sc(req, p), q(req).get('path')), { ok: true }));
+on('DELETE', '/api/sites/:name/files', async (req, res, p) => (await files.remove(sc(req, p), q(req).get('path')), { ok: true }));
 
 /* ----------------------------------------------------------------- deploy */
 

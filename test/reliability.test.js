@@ -260,7 +260,7 @@ test('folder sizes are counted without blocking, cached and shared', async () =>
   fs.mkdirSync(path.join(dir, 'a', 'b'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'one.txt'), 'x'.repeat(100));
   fs.writeFileSync(path.join(dir, 'a', 'b', 'two.txt'), 'y'.repeat(50));
-  assert.equal(await files.folderSizeAsync(dir), files.folderSize(dir));
+  assert.equal(await files.folderSizeAsync(dir), 150);
   assert.equal(await files.cachedFolderSize(dir), 150);
   fs.writeFileSync(path.join(dir, 'three.txt'), 'z'.repeat(10));
   assert.equal(await files.cachedFolderSize(dir), 150, 'a fresh cached value is reused');

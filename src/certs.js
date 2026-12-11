@@ -48,6 +48,7 @@ function inspect(certPem, keyPem) {
 }
 
 export function reload() {
+  found.clear();
   const next = [];
   let files = [];
   try {
@@ -102,9 +103,18 @@ function matches(pattern, host) {
   return false;
 }
 
-/** Find the best certificate for a hostname (exact beats wildcard; newest wins). */
+/** Find the best certificate for a hostname (exact beats wildcard; newest wins). Cached until the certificates change. */
+const found = new Map();
 export function find(host) {
   host = String(host || '').toLowerCase();
+  if (found.has(host)) return found.get(host);
+  const c = findUncached(host);
+  if (found.size > 5000) found.clear(); // random Host headers from scanners must not grow it forever
+  found.set(host, c);
+  return c;
+}
+
+function findUncached(host) {
   let best = null;
   for (const c of contexts) {
     const exact = c.names.includes(host);

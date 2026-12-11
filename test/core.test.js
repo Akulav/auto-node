@@ -99,9 +99,9 @@ test('file access is confined to the site folder', async () => {
   assert.ok(full.startsWith(sites.siteDir('demo')));
   await files.writeText('demo', '/public/hello.txt', 'hi');
   assert.equal(files.readText('demo', '/public/hello.txt').content, 'hi');
-  assert.throws(() => files.remove('demo', '/'), /can't delete/);
-  files.remove('demo', '/public');
-  assert.ok(!files.list('demo', '/').some((e) => e.name === 'public'));
+  await assert.rejects(files.remove('demo', '/'), /can't delete/);
+  await files.remove('demo', '/public');
+  assert.ok(!(await files.list('demo', '/')).some((e) => e.name === 'public'));
 });
 
 test('certificates: wildcard matching and key check', async () => {

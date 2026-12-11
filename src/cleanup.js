@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as config from './config.js';
-import { folderSize } from './files.js';
+import { folderSizeAsync } from './files.js';
 
 const HOUR = 3600_000;
 const UPLOAD_AGE = 24 * HOUR; // interrupted uploads can be resumed for a day
@@ -28,7 +28,7 @@ function entries(dir) {
   }
 }
 
-function find(now = Date.now()) {
+async function find(now = Date.now()) {
   const out = [];
   const add = (group, p, minAge = HOUR) => {
     let st;
@@ -38,7 +38,7 @@ function find(now = Date.now()) {
       return;
     }
     if (now - st.mtimeMs < minAge) return;
-    out.push({ group, path: p, size: st.isDirectory() ? folderSize(p) : st.size });
+    out.push({ group, path: p, size: st.isDirectory() ? null : st.size });
   };
   const P = config.paths;
   for (const e of entries(P.backupsDir)) if (e.name.endsWith('.part')) add('backups', path.join(P.backupsDir, e.name));
@@ -57,12 +57,14 @@ function find(now = Date.now()) {
     if (e.name === 'uploads' && e.isDirectory()) for (const u of entries(p)) add('uploads', path.join(p, u.name), UPLOAD_AGE);
     else add('temp', p);
   }
+  // Folder sizes are counted without blocking the server (it also runs the public proxy).
+  await Promise.all(out.filter((f) => f.size == null).map(async (f) => (f.size = await folderSizeAsync(f.path))));
   return out;
 }
 
 /** What could be removed, grouped, plus how much space the kept copies use. */
-export function scan(now) {
-  const found = find(now);
+export async function scan(now) {
+  const found = await find(now);
   const groups = GROUPS.map((id) => {
     const items = found.filter((f) => f.group === id);
     return { id, count: items.length, size: items.reduce((n, f) => n + f.size, 0) };
@@ -72,16 +74,16 @@ export function scan(now) {
     groups,
     count: found.length,
     size: found.reduce((n, f) => n + f.size, 0),
-    usage: { snapshots: folderSize(P.snapshotsDir), backups: folderSize(P.backupsDir), rescued: folderSize(P.rescuedDir) },
+    usage: Object.fromEntries(await Promise.all([['snapshots', P.snapshotsDir], ['backups', P.backupsDir], ['rescued', P.rescuedDir]].map(async ([k, d]) => [k, await folderSizeAsync(d)]))),
   };
 }
 
 /** Remove the leftovers. Returns how many items went and how much space came back. */
-export function clean(now) {
+export async function clean(now) {
   let removed = 0;
   let freed = 0;
   const failed = [];
-  for (const f of find(now)) {
+  for (const f of await find(now)) {
     try {
       fs.rmSync(f.path, { recursive: true, force: true }); // rm never follows symlinks
       removed++;
