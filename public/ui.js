@@ -384,3 +384,85 @@ export const pageHead = (title, { eyebrow, sub, actions, back } = {}) =>
 export const fmtNum = (n) => Number(n || 0).toLocaleString();
 export const healthLabel = (hs) =>
   !hs?.enabled ? 'Off' : hs.state === 'healthy' ? `Healthy${hs.lastMs != null ? ` · answers in ${hs.lastMs} ms` : ''}` : hs.state === 'failing' ? `Not answering (${hs.fails} of ${hs.threshold})` : 'Waiting for the first check';
+
+/* ---------------------------------------------------------- progress bar */
+
+// How fast the bar eases through a step whose real length is unknown (ms to reach ~63%).
+const STEP_PACE = { download: 6000, check: 2000, snapshot: 4000, apply: 2000, tools: 60000, install: 25000, build: 40000, restart: 3000 };
+
+/**
+ * A progress bar for a deploy job (GET /api/sites/:name/deploy): the step it is on, a percentage
+ * that moves smoothly between polls, the steps as a checklist and a quiet line of what's happening.
+ * update(job) with each poll; the bar never goes backwards.
+ */
+export function progressBar() {
+  const fill = h('i');
+  const track = h('div', { class: 'pbar-track', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, fill);
+  const title = h('span', { class: 'pbar-title ellipsis' }, 'Getting ready…');
+  const pct = h('span', { class: 'pbar-pct' }, '0%');
+  const detail = h('div', { class: 'pbar-detail ellipsis' });
+  const steps = h('ol', { class: 'pbar-steps' });
+  const el = h('div', { class: 'pbar running' }, h('div', { class: 'pbar-top' }, title, pct), track, detail, steps);
+  let job = null;
+  let got = 0;
+  let shown = 0;
+  let timer = null;
+  let stepsKey = '';
+
+  const target = () => {
+    if (!job?.steps?.length) return 2;
+    if (!job.running && job.ok) return 100;
+    const total = job.steps.reduce((a, s) => a + s.weight, 0) || 1;
+    let done = 0;
+    for (const s of job.steps) {
+      if (s.state === 'done') done += s.weight;
+      else if (s.state === 'active' && job.running) {
+        const t = (job.stepMs || 0) + (Date.now() - got);
+        done += s.weight * 0.94 * (1 - Math.exp(-t / (STEP_PACE[s.id] || 10000)));
+      }
+    }
+    return Math.max(2, Math.min(99, (done / total) * 100));
+  };
+  const paint = () => {
+    if (!el.isConnected && Date.now() - got > 5000) return stop(); // left the page
+    shown = Math.max(shown, target());
+    const n = Math.floor(shown);
+    fill.style.width = `${shown.toFixed(2)}%`;
+    track.setAttribute('aria-valuenow', String(n));
+    if (pct.textContent !== `${n}%`) pct.textContent = `${n}%`;
+  };
+  const stop = () => {
+    clearInterval(timer);
+    timer = null;
+  };
+  const drawSteps = () => {
+    const key = job.steps.map((s) => `${s.id}:${s.state}`).join(',');
+    if (key === stepsKey) return;
+    stepsKey = key;
+    clear(steps).append(
+      ...job.steps.map((s) =>
+        h('li', { class: s.state }, h('span', { class: 'mark' }, s.state === 'done' ? icon('check') : s.state === 'failed' ? icon('warn') : s.state === 'active' ? h('span', { class: 'spin' }) : null), s.label),
+      ),
+    );
+  };
+
+  return {
+    el,
+    update(j) {
+      if (job && j.id !== job.id) shown = 0; // a new job (a queued deploy) starts from the beginning
+      job = j;
+      got = Date.now();
+      const active = j.steps?.find((s) => s.state === 'active' || s.state === 'failed');
+      title.textContent = j.running ? (active ? `${active.label}…` : 'Getting ready…') : j.ok ? 'All done' : active ? `Stopped while ${active.label.toLowerCase()}` : 'Stopped';
+      detail.textContent = j.running ? j.detail || '' : '';
+      el.classList.toggle('running', !!j.running);
+      el.classList.toggle('ok', !j.running && !!j.ok);
+      el.classList.toggle('failed', !j.running && j.ok === false);
+      if (j.steps) drawSteps();
+      paint();
+      if (j.running && !timer) timer = setInterval(paint, 200);
+      if (!j.running) stop();
+    },
+    stop,
+  };
+}

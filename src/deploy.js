@@ -342,6 +342,65 @@ export function pickBuild(site) {
 }
 
 /**
+ * Steps a deploy goes through, in order, with how much of the progress bar each one fills
+ * (rough share of a typical deploy's time; the dashboard eases the bar along inside a step).
+ */
+export const STEPS = {
+  download: ['Downloading the new code', 12],
+  check: ['Checking your files', 4],
+  snapshot: ['Saving a snapshot', 6],
+  apply: ['Applying the update', 4],
+  tools: ['Preparing the build tools', 20],
+  install: ['Installing packages', 28],
+  build: ['Building', 30],
+  restart: ['Restarting the website', 6],
+};
+
+/** Which steps a deploy of this site will run, given what is on disk now. */
+export function planSteps(site, pull) {
+  const ids = pull && site.git ? ['download', 'check', 'snapshot', 'apply'] : [];
+  if (needsRust(site)) ids.push('tools');
+  if (pickInstall(site)) ids.push('install');
+  if (pickBuild(site)) ids.push('build');
+  ids.push('restart');
+  return ids;
+}
+
+/** The last line the job printed (no colour codes), for a quiet "what's happening" line under the bar. */
+function lastLine(buf) {
+  const strip = (t) => t.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split('\r').pop().trim();
+  const p = strip(buf.partial || '');
+  if (p) return p.slice(0, 160);
+  for (let i = buf.lines.length - 1; i >= 0 && i >= buf.lines.length - 20; i--) {
+    const t = strip(buf.lines[i]);
+    if (t) return t.replace(/^\[[^\]]*\]\s*/, '').slice(0, 160);
+  }
+  return '';
+}
+
+/**
+ * Progress of the current deploy without its log: steps, the active step's age and the last line
+ * printed. This is what the dashboard polls; the full log stays on the server (and in the history).
+ */
+export function jobProgress(name) {
+  const j = jobs.get(name);
+  if (!j) return { running: false };
+  return {
+    id: j.id,
+    running: j.running,
+    startedAt: j.startedAt,
+    finishedAt: j.finishedAt,
+    ok: j.ok,
+    error: j.error,
+    hint: j.hint || null,
+    kind: j.kind,
+    steps: j.steps.map((st) => ({ id: st.id, label: STEPS[st.id][0], weight: STEPS[st.id][1], state: st.state })),
+    stepMs: j.stepAt ? Date.now() - j.stepAt : 0,
+    detail: j.running ? lastLine(j.log) : '',
+  };
+}
+
+/**
  * The current deploy. With `after` (the `logEnd` of an earlier answer) only the new part of the
  * log is sent: the dashboard polls every second, and a long build log is thousands of lines.
  */
@@ -364,16 +423,41 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
   const existing = jobs.get(name);
   if (existing?.running) {
     existing.again = true;
-    return jobStatus(name);
+    return jobProgress(name);
   }
-  const job = { id: Date.now().toString(36), running: true, log: new LineBuffer(5000), startedAt: new Date().toISOString(), finishedAt: null, ok: null, error: null, kind: pull && site.git ? 'deploy' : 'build', snapshot: null, from: null };
+  const job = { id: Date.now().toString(36), running: true, log: new LineBuffer(5000), startedAt: new Date().toISOString(), finishedAt: null, ok: null, error: null, kind: pull && site.git ? 'deploy' : 'build', snapshot: null, from: null, steps: [], stepAt: null };
   jobs.set(name, job);
   const say = (t) => job.log.push(t);
+  // Steps not started yet are re-planned once the new code is on disk (it may add a build, or be Rust).
+  const plan = (s) => {
+    const started = job.steps.filter((st) => st.state !== 'todo');
+    const ids = new Set(started.map((st) => st.id));
+    let next = ['restart'];
+    try {
+      next = planSteps(s, pull);
+    } catch {}
+    job.steps = [...started, ...next.filter((id) => !ids.has(id)).map((id) => ({ id, state: 'todo' }))];
+  };
+  const step = (id) => {
+    for (const st of job.steps) if (st.state === 'active') st.state = 'done';
+    let st = job.steps.find((x) => x.id === id);
+    if (!st) {
+      // Not planned: it goes right after the steps already started.
+      const at = job.steps.findIndex((x) => x.state === 'todo');
+      job.steps.splice(at < 0 ? job.steps.length : at, 0, (st = { id, state: 'todo' }));
+    }
+    // Anything planned before this one that didn't run (nothing to do) counts as done.
+    for (const x of job.steps.slice(0, job.steps.indexOf(st))) if (x.state === 'todo') x.state = 'done';
+    st.state = 'active';
+    job.stepAt = Date.now();
+  };
+  plan(site);
   const stamp = () => new Date().toLocaleTimeString();
   (async () => {
     try {
       say(`[${stamp()}] Starting (${reason})\n`);
       if (pull && site.git) {
+        step('download');
         await fixOwnership(siteDir(name));
         say(`[${stamp()}] Downloading ${ref ? `commit ${ref}` : 'latest code'} from ${site.git.repo.replace(/\.git$/, '')} (${site.git.branch})…\n`);
         await ensureRepo(site, say);
@@ -391,6 +475,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
         }
 
         // Safety check: never silently overwrite data the website wrote.
+        step('check');
         say(`[${stamp()}] Checking for website data the update would overwrite…\n`);
         const plan = await planUpdate(site, target);
         const locks = getSite(name).locks || [];
@@ -420,6 +505,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
         if (saved) say(`[${stamp()}] Saved a copy of ${keepNow.length + overwrite.length} file(s) to ${saved}\n`);
 
         // Snapshot of the folder as it is now, so this deploy can be undone in one click.
+        step('snapshot');
         try {
           const snap = await snapshots.create(name, { reason: `before deploy (${reason})`, commit: job.from });
           if (snap) {
@@ -430,6 +516,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
           say(`[${stamp()}] ⚠ Couldn't take a snapshot first: ${err.message}\n`);
         }
 
+        step('apply');
         await git(site, ['reset', '--hard', target], say);
         if (ref) {
           config.update((c) => {
@@ -447,28 +534,38 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
           if (c.sites[name]?.git) c.sites[name].git.blocked = null;
         });
       }
+      plan(getSite(name));
       // Rust sites (or commands that call cargo): install the build tools and Rust itself the first time (quick once they are there).
       if (needsRust(getSite(name))) {
+        step('tools');
         await rust.ensureToolchain({ say, ids: await siteUser() });
       }
       const install = pickInstall(site);
       if (install) {
+        step('install');
         say(`\n[${stamp()}] Installing packages…\n`);
         await runInSite(name, install, say);
       }
       const build = pickBuild(site);
       const cargoBuild = !site.buildCommand && siteKind(site) === 'rust';
       if (build) {
+        step('build');
         say(`\n[${stamp()}] ${cargoBuild ? 'Building with cargo (the first build can take several minutes)…' : 'Building…'}\n`);
         await runInSite(name, build, say);
       }
+      step('restart');
       say(`\n[${stamp()}] Restarting website…\n`);
       await restartSite(name);
       job.ok = true;
+      for (const st of job.steps) st.state = 'done';
       say(`\n[${stamp()}] ✓ Done.\n`);
     } catch (err) {
       job.ok = false;
       job.error = err.message;
+      // The last thing the command printed is usually the real reason ("cannot find module x").
+      const last = lastLine(job.log);
+      job.hint = last && !err.message.includes(last) ? last : null;
+      for (const st of job.steps) if (st.state === 'active') st.state = 'failed';
       say(`\n[${stamp()}] ✖ ${err.message}\n`);
     } finally {
       // Record everything first, then report "finished", so readers never see a stale history.
@@ -502,7 +599,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
       }
     }
   })();
-  return jobStatus(name);
+  return jobProgress(name);
 }
 
 function getSafe(name) {

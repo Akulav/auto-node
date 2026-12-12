@@ -77,6 +77,15 @@ test('first deploy works', { skip: !HAS_GIT && 'git not installed' }, async () =
   const j = await runDeploy();
   assert.equal(j.ok, true, j.log);
   assert.equal(read('db.sqlite'), 'seed');
+  // The dashboard's progress: every step finished, in order, and no log in it.
+  const p = deploy.jobProgress('app');
+  assert.deepEqual(
+    p.steps.map((s) => s.id),
+    ['download', 'check', 'snapshot', 'apply', 'restart'],
+  );
+  assert.ok(p.steps.every((s) => s.state === 'done' && s.label && s.weight > 0));
+  assert.equal(p.log, undefined);
+  assert.equal(p.running, false);
 });
 
 test('update is paused when it would overwrite a repo file the website changed', { skip: !HAS_GIT && 'git not installed' }, async () => {
@@ -85,6 +94,9 @@ test('update is paused when it would overwrite a repo file the website changed',
   const j = await runDeploy();
   assert.equal(j.ok, false);
   assert.match(j.error, /Update paused/);
+  const steps = deploy.jobProgress('app').steps;
+  assert.equal(steps.find((s) => s.id === 'check').state, 'failed', 'the step that stopped it is marked');
+  assert.equal(steps.find((s) => s.id === 'restart').state, 'todo');
   assert.equal(read('db.sqlite'), 'LIVE DATA', 'data must be untouched');
   assert.equal(read('server.js'), 'v1', 'nothing changes while paused');
   assert.deepEqual(sites.getSite('app').git.blocked.files, [{ path: 'db.sqlite', reason: 'changed' }]);
@@ -230,4 +242,11 @@ test('identical content never pauses; manual folder locks protect whole folders'
   assert.equal(read('data/seed.json'), 'edited by site');
   assert.ok(exists('data/new.json'));
   assert.equal(read('server.js'), 'v5');
+});
+
+test('planned steps follow what the site needs', () => {
+  const site = sites.getSite('app');
+  assert.deepEqual(deploy.planSteps({ ...site, git: null, installCommand: 'true', buildCommand: 'true' }, true), ['install', 'build', 'restart']);
+  assert.deepEqual(deploy.planSteps({ ...site, git: null, installCommand: null, buildCommand: null }, false), ['restart']);
+  assert.deepEqual(deploy.jobProgress('no-such-site'), { running: false });
 });

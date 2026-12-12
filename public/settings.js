@@ -1,5 +1,5 @@
 /* AutoNode — the Settings page, one small tab per topic. Made by Akulav. */
-import { h, append, clear, icon, fmtBytes, fmtAgo, api, uploadResumable, toast, busy, sheet, confirmSheet, toggle, copyable, notice, siteIcon, pageHead, revealActive } from './ui.js';
+import { h, append, clear, icon, fmtBytes, fmtAgo, api, uploadResumable, toast, busy, sheet, confirmSheet, toggle, copyable, notice, siteIcon, pageHead, revealActive, progressBar } from './ui.js';
 
 const TABS = [
   ['general', 'General', generalTab],
@@ -47,11 +47,25 @@ function generalTab(s) {
   const updBox = h('div');
   const install = async (e) =>
     busy(e.currentTarget, async () => {
-      await api('POST', '/api/update');
-      sheet(() => h('div', { class: 'center' }, h('span', { class: 'spin', style: 'width:28px;height:28px;margin:8px auto 16px;display:block' }), h('h2', {}, 'Updating AutoNode…'), h('p', { class: 'muted' }, 'Your websites keep running. This page reloads by itself.')));
+      // Same progress bar as deploys: download (the request), then the restart (until the dashboard answers again).
+      const bar = progressBar();
+      const job = (download, restart, extra = {}) => ({ id: 'update', running: true, stepMs: 0, steps: [{ id: 'download', label: 'Downloading the update', weight: 50, state: download }, { id: 'restart', label: 'Restarting AutoNode', weight: 50, state: restart }], ...extra });
+      bar.update(job('active', 'todo'));
+      const close = sheet(() => h('div', {}, h('h2', { style: 'margin-bottom:6px' }, 'Updating AutoNode'), h('p', { class: 'muted small', style: 'margin-bottom:18px' }, 'Your websites keep running. This page reloads by itself.'), bar.el));
+      try {
+        await api('POST', '/api/update');
+      } catch (err) {
+        bar.update(job('failed', 'todo', { running: false, ok: false }));
+        setTimeout(close, 1200);
+        throw err;
+      }
+      bar.update(job('done', 'active'));
       const wait = async () => {
         try {
-          if ((await fetch('/api/session')).ok) return location.reload();
+          if ((await fetch('/api/session')).ok) {
+            bar.update(job('done', 'done', { running: false, ok: true }));
+            return setTimeout(() => location.reload(), 500);
+          }
         } catch {}
         setTimeout(wait, 1500);
       };

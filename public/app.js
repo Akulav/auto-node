@@ -1,7 +1,7 @@
 /* AutoNode web app — made by Akulav. No build step, no dependencies. */
 import {
   h, append, clear, icon, fmtBytes, fmtPct, fmtDur, fmtAgo, fmtNum, level, api, onUnauthorized, sleep, uploadResumable, toast, busy, copy,
-  sheet, confirmSheet, promptSheet, toggle, copyable, codeBlock, notice, siteIcon, STATE_LABEL, statusPill, pageHead, healthLabel, revealActive,
+  sheet, confirmSheet, promptSheet, toggle, copyable, codeBlock, notice, siteIcon, STATE_LABEL, statusPill, pageHead, healthLabel, revealActive, progressBar,
 } from './ui.js';
 import { settingsView } from './settings.js';
 import { siteSettingsView } from './site-settings.js';
@@ -706,6 +706,7 @@ function buildCard(site, deployBox, storage) {
     await busy(btn, async () => {
       const r = await api('POST', `/api/sites/${site.name}/clean`, { reinstall });
       toast(`Freed ${fmtBytes(r.freed)}${reinstall ? (rust ? ' — rebuilding…' : ' — reinstalling…') : ''}`);
+      if (reinstall) watchDeploy(site.name, deployBox);
       storage.reload?.();
     });
   };
@@ -718,53 +719,63 @@ function buildCard(site, deployBox, storage) {
   return h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', {}, rust ? 'Build' : 'Build & packages')), h('div', { class: 'btn-grid' }, rebuild, reinstall, remove));
 }
 
-/** Show a live deploy/build log until it finishes. */
+/** Show a deploy/build as a progress bar until it finishes (the full log stays out of sight: "Copy details" fetches it). */
 function watchDeploy(name, box, onDone) {
-  const term = h('div', { class: 'terminal short' });
-  const head = h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'spin' }), h('h3', {}, 'Working…'));
-  clear(box).append(h('div', { class: 'card' }, head, term));
+  const bar = progressBar();
+  const head = h('div', { class: 'card-head', style: 'margin-bottom:14px' }, h('h3', {}, 'Working…'));
+  const foot = h('div');
+  clear(box).append(h('div', { class: 'card' }, head, bar.el, foot));
   let stopped = false;
-  // Only the new part of the log is fetched each second (a build log can be thousands of lines).
-  let jobId = null;
-  let end = 0;
-  let lines = [];
   // Callers build the box before the page puts it on screen: wait (briefly) for that instead of
-  // giving up on the first tick, which left "Working…" with an empty log forever.
+  // giving up on the first tick, which left "Working…" with nothing under it forever.
   const born = Date.now();
   let shown = false;
+  let titled = false;
   const tick = async () => {
     if (stopped) return;
     if (!box.isConnected) {
       if (!shown && Date.now() - born < 10_000) setTimeout(tick, 100);
+      else bar.stop();
       return;
     }
     shown = true;
+    let j;
     try {
-      const j = await api('GET', `/api/sites/${name}/deploy?after=${end}`);
-      let text = j.log || '';
-      if (Array.isArray(j.logLines)) {
-        if (jobId && j.id !== jobId && !j.logReset) {
-          // A queued deploy started: read its log from the beginning.
-          [jobId, end, lines] = [j.id, 0, []];
-          return tick();
-        }
-        lines = j.logReset ? j.logLines : lines.concat(j.logLines);
-        [jobId, end] = [j.id, j.logEnd];
-        text = (j.logPartial ? [...lines, j.logPartial] : lines).join('\n');
-      }
-      const atBottom = term.scrollTop + term.clientHeight >= term.scrollHeight - 30;
-      if (term.textContent !== text) term.textContent = text;
-      if (atBottom) term.scrollTop = term.scrollHeight;
-      if (j.running) return setTimeout(tick, 1000);
-      clear(head).append(h('span', { class: `pill ${j.ok ? 'good' : 'bad'}` }, h('span', { class: 'dot' }), j.ok ? 'Done' : 'Failed'), h('h3', {}, j.ok ? 'Your website is updated' : 'Something went wrong'), h('button', { class: 'btn sm right', onclick: () => clear(box) }, 'Hide'));
-      toast(j.ok ? 'Deploy finished ✓' : `Deploy failed: ${j.error}`, j.ok ? '' : 'bad');
-      onDone?.(j);
+      j = await api('GET', `/api/sites/${name}/deploy`);
     } catch {
-      setTimeout(tick, 2000);
+      return setTimeout(tick, 2000);
     }
+    if (!j.id) return clear(box); // nothing to follow (the server restarted)
+    if (!titled || j.running) {
+      clear(head).append(h('h3', {}, j.kind === 'deploy' ? 'Updating from GitHub' : 'Installing & building'), h('span', { class: 'small muted' }, 'You can leave this page, it keeps going'));
+      titled = true;
+    }
+    bar.update(j);
+    if (j.running) return setTimeout(tick, 1000);
+    clear(head).append(h('h3', {}, j.ok ? 'Your website is updated' : 'Something went wrong'), h('button', { class: 'btn sm', onclick: () => clear(box) }, 'Hide'));
+    if (!j.ok) {
+      const details = async (btn) =>
+        busy(btn, async () => {
+          const { log } = await api('GET', `/api/sites/${name}/history/${j.id}/log`);
+          await copy(log || 'No output.', 'Details copied');
+        });
+      foot.append(
+        h(
+          'div',
+          { style: 'margin-top:14px' },
+          notice('bad', h('div', {}, j.error || 'The deploy stopped.'), j.hint && h('div', { class: 'pbar-hint' }, j.hint), h('div', { class: 'small muted', style: 'margin-top:4px' }, 'Copy the details to see exactly what happened, fix the problem and try again.')),
+          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn sm', onclick: (e) => details(e.currentTarget) }, icon('copy'), 'Copy Details')),
+        ),
+      );
+    }
+    toast(j.ok ? 'Deploy finished ✓' : `Deploy failed: ${j.error}`, j.ok ? '' : 'bad');
+    onDone?.(j);
   };
   tick();
-  return () => (stopped = true);
+  return () => {
+    stopped = true;
+    bar.stop();
+  };
 }
 
 /* ------------------------------------------------------------ files */
@@ -1898,7 +1909,7 @@ function storageCard(site, hooks = {}) {
     }
     hooks.onUsage?.(u);
     append(clear(box), [
-      h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', {}, 'Storage'), h('span', { class: 'metric-sub', style: 'margin:0' }, `${fmtBytes(u.total)} in total`), h('button', { class: 'btn sm ghost', title: 'Measure again', onclick: () => load(true) }, 'Refresh')),
+      h('div', { class: 'card-head', style: 'margin-bottom:4px' }, h('h3', { style: 'flex:none' }, 'Storage'), h('span', { class: 'metric-sub ellipsis', style: 'margin:0;flex:1;min-width:0;text-align:right', title: `${fmtBytes(u.total)} in total` }, `${fmtBytes(u.total)} in total`), h('button', { class: 'btn sm ghost', title: 'Measure again', onclick: () => load(true) }, 'Refresh')),
       h(
         'div',
         { class: 'list flat' },
@@ -2152,22 +2163,14 @@ async function restoreSnap(site, id, btn) {
   });
 }
 
-/** The repository card's last-deploy line, with that deploy's full log one click away. */
+/** The repository card's last-deploy line; that deploy's full log can be copied (it is never shown as a console). */
 function lastDeployNotice(site, ld) {
   const n = ld.ok ? notice('good', h('b', {}, 'Last deploy succeeded '), fmtAgo(ld.at), ld.commit ? ` · ${ld.commit.hash} “${ld.commit.subject}”` : '') : notice('bad', h('b', {}, 'Last deploy failed '), fmtAgo(ld.at), ' — ', ld.error || '');
   if (!ld.id) return n;
   n.classList.add('has-action');
-  n.append(h('button', { class: 'btn sm', onclick: () => showDeployLog(site, ld.id) }, icon('terminal'), 'View Log'));
+  const btn = h('button', { class: 'btn sm', title: 'Copies everything this deploy printed, to paste where you need it.', onclick: () => busy(btn, async () => copy((await api('GET', `/api/sites/${site.name}/history/${ld.id}/log`)).log || 'No output.', 'Deploy details copied')) }, icon('copy'), 'Copy Details');
+  n.append(btn);
   return n;
-}
-
-async function showDeployLog(site, id) {
-  try {
-    const { log } = await api('GET', `/api/sites/${site.name}/history/${id}/log`);
-    sheet((close) => h('div', {}, h('h2', { style: 'margin-bottom:12px' }, 'Deploy log'), h('div', { class: 'terminal' }, log || 'No output.'), h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => copy(log, 'Log copied') }, icon('copy'), 'Copy'), h('button', { class: 'btn primary', onclick: close }, 'Close'))), { wide: true });
-  } catch (err) {
-    toast(err.message, 'bad');
-  }
 }
 
 // Earlier versions are on the Snapshots tab (one is taken before every deploy), so there is no separate history here.
@@ -2205,7 +2208,10 @@ async function siteSnapshots(site) {
   );
   // Rescued files only exist for GitHub websites: otherwise snapshots take the whole width.
   const rescuedCard = (site.git || rescued.length > 0) && rescuedSection(site, rescued);
-  return h('div', { class: 'grid cols-2 card-rows' }, snapCard, rescuedCard);
+  // A roll back reinstalls and restarts: its progress shows here.
+  const deployBox = h('div');
+  if (site.deploy?.running) watchDeploy(site.name, deployBox, () => render());
+  return h('div', { class: 'stack', style: 'gap:16px' }, deployBox, h('div', { class: 'grid cols-2 card-rows' }, snapCard, rescuedCard));
 }
 
 /** Copies of files saved before a GitHub update kept or replaced them. */

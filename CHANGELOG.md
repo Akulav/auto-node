@@ -4,6 +4,19 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-13
+
+### Changed
+
+- Deploys, updates from GitHub, Install & Rebuild, Clean & Reinstall, snapshot roll backs and AutoNode's own update show a **progress bar** instead of a scrolling console: the step it is on, a percentage, a checklist of steps (Downloading → Checking → Snapshot → Applying → Installing → Building → Restarting) and one quiet line of what is happening. The **Logs** tab is the only console left.
+- A failed deploy names the step that stopped it, shows the last line the command printed (usually the real reason) and has **Copy Details** for the full output. The repository card's **View Log** is now **Copy Details** too.
+- Clean & Reinstall and roll backs from the Snapshots tab now show their progress (before, they only showed a toast).
+- The dashboard no longer downloads a deploy's full log: the site page and the Deploys tab get the steps only (`GET /api/sites/:name/deploy?after=N` still returns log lines).
+
+### Fixed
+
+- The Storage card's title no longer overlaps the total on narrow cards.
+
 ## [2.0.0] - 2026-12-12
 
 A release focused on safety, reliability and resource use, plus one consistent look for section bars. Scheduled tasks (removed in 1.12.0) and the deploy history list (1.12.1) are gone for good; servers updating from 1.11 or earlier delete the old task data on first start.

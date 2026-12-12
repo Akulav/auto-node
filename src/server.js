@@ -161,7 +161,7 @@ on('GET', '/api/sites/:name', async (req, res, p) => {
   const [withStatus] = await sites.withStatus([s]);
   // Cached and non-blocking: this runs on every site page and tab switch.
   const size = await files.cachedFolderSize(sites.siteDir(s.name)).catch(() => null);
-  return { ...withStatus, size, deploy: deploy.jobStatus(s.name), health: health.statusOf(s.name), lanUrl: `http://${lanAddress()}:${s.port}`, certs: Object.fromEntries(s.hostnames.map((h) => [h, certs.hasCertFor(h)])) };
+  return { ...withStatus, size, deploy: deploy.jobProgress(s.name), health: health.statusOf(s.name), lanUrl: `http://${lanAddress()}:${s.port}`, certs: Object.fromEntries(s.hostnames.map((h) => [h, certs.hasCertFor(h)])) };
 });
 
 on('PATCH', '/api/sites/:name', async (req, res, p, body) => sites.updateSite(p.name, body));
@@ -292,7 +292,7 @@ function hookBase(site) {
 
 on('GET', '/api/sites/:name/git', async (req, res, p) => {
   const s = sites.getSite(p.name);
-  if (!s.git) return { connected: false, job: deploy.jobStatus(s.name) };
+  if (!s.git) return { connected: false, job: deploy.jobProgress(s.name) };
   return {
     connected: true,
     repo: s.git.repo,
@@ -307,7 +307,7 @@ on('GET', '/api/sites/:name/git', async (req, res, p) => {
     webhookUrl: `${hookBase(s)}/.autonode/deploy/${s.name}`,
     webhookSecret: s.git.webhookSecret,
     workflow: deploy.workflowYaml(s, hookBase(s)),
-    job: deploy.jobStatus(s.name),
+    job: deploy.jobProgress(s.name),
     blocked: s.git.blocked || null,
     locks: s.locks || [],
   };
@@ -331,7 +331,12 @@ on('GET', '/api/sites/:name/locks', async (req, res, p) => ({ locks: locks.getLo
 on('PUT', '/api/sites/:name/locks', async (req, res, p, body) => ({ locks: locks.setLocks(p.name, body.locks) }));
 on('POST', '/api/sites/:name/locks', async (req, res, p, body) => ({ locks: locks.addLocks(p.name, body.lock) }));
 on('DELETE', '/api/sites/:name/locks', async (req, res, p) => ({ locks: locks.removeLock(p.name, q(req).get('lock')) }));
-on('GET', '/api/sites/:name/deploy', async (req, res, p) => deploy.jobStatus(sites.getSite(p.name).name, q(req).get('after')));
+// Progress (steps, no log) for the dashboard; with ?after=N the log lines after N, as before.
+on('GET', '/api/sites/:name/deploy', async (req, res, p) => {
+  const name = sites.getSite(p.name).name;
+  const after = q(req).get('after');
+  return after == null ? deploy.jobProgress(name) : deploy.jobStatus(name, after);
+});
 
 /* ------------------------------------------------------ certs & cloudflare */
 

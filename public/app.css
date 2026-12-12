@@ -484,9 +484,36 @@ ol.steps { padding-left: 18px; margin: 10px 0; display: flex; flex-direction: co
 .progress { height: 4px; background: var(--track); border-radius: 4px; overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--accent); transition: width 0.2s; }
 
+/* ---------- job progress (deploys, installs, builds) ---------- */
+.pbar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.pbar-title { font-weight: 600; font-size: 15px; min-width: 0; }
+.pbar-pct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-2); font-size: 14px; }
+.pbar-track { position: relative; height: 10px; border-radius: 10px; background: var(--track); overflow: hidden; }
+.pbar-track i { position: relative; display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--brand-a), var(--brand-b)); transition: width 0.4s ease-out; overflow: hidden; }
+.pbar.running .pbar-track i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent); transform: translateX(-100%); animation: shimmer 1.6s ease-in-out infinite; }
+.pbar.ok .pbar-track i { background: var(--good); }
+.pbar.failed .pbar-track i { background: var(--bad); }
+@keyframes shimmer { to { transform: translateX(100%); } }
+.pbar:not(.running) .pbar-detail { display: none; }
+.pbar-detail { min-height: 18px; margin-top: 8px; font-size: 12.5px; color: var(--text-3); font-family: var(--mono); }
+/* The notice's text column, not the icon: grows to its full width */
+.notice > div:has(> .pbar-hint) { min-width: 0; }
+.pbar-hint { margin-top: 6px; font-family: var(--mono); font-size: 12.5px; color: var(--bad); overflow-wrap: anywhere; }
+.pbar-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 12px 0 0; padding: 0; }
+.pbar-steps li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 980px; font-size: 12.5px; font-weight: 500; background: var(--surface-2); color: var(--text-3); transition: background 0.3s, color 0.3s; }
+.pbar-steps .mark { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid currentColor; opacity: 0.6; }
+.pbar-steps .mark svg { width: 11px; height: 11px; stroke-width: 3; }
+.pbar-steps .mark .spin { width: 10px; height: 10px; border-width: 1.5px; }
+.pbar-steps li.active { background: var(--accent-soft); color: var(--accent); }
+.pbar-steps li.active .mark { border: 0; opacity: 1; }
+.pbar-steps li.done { color: var(--good); }
+.pbar-steps li.done .mark { border: 0; opacity: 1; background: var(--good); color: var(--on-accent); }
+.pbar-steps li.failed { background: var(--bad-soft); color: var(--bad); }
+.pbar-steps li.failed .mark { border: 0; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .pbar.running .pbar-track i::after { animation: none; } .pbar-track i { transition: none; } }
+
 /* ---------- terminal / code ---------- */
 .terminal { background: var(--code-bg); color: var(--code-text); border-radius: 14px; padding: 14px 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; height: 460px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
-.terminal.short { height: 280px; }
 .terminal .err { color: #ff8a80; }
 .terminal .ok { color: #7ee2a8; }
 .terminal .dim { color: #8e8e93; }
