@@ -722,15 +722,13 @@ function buildCard(site, deployBox, storage) {
 /** Show a deploy/build as a progress bar until it finishes (the full log stays out of sight: "Copy details" fetches it). */
 function watchDeploy(name, box, onDone) {
   const bar = progressBar();
-  const head = h('div', { class: 'card-head', style: 'margin-bottom:14px' }, h('h3', {}, 'Working…'));
   const foot = h('div');
-  clear(box).append(h('div', { class: 'card' }, head, bar.el, foot));
+  clear(box).append(h('div', { class: 'card pbar-card' }, bar.el, foot));
   let stopped = false;
   // Callers build the box before the page puts it on screen: wait (briefly) for that instead of
-  // giving up on the first tick, which left "Working…" with nothing under it forever.
+  // giving up on the first tick, which left the card empty forever.
   const born = Date.now();
   let shown = false;
-  let titled = false;
   const tick = async () => {
     if (stopped) return;
     if (!box.isConnected) {
@@ -746,13 +744,9 @@ function watchDeploy(name, box, onDone) {
       return setTimeout(tick, 2000);
     }
     if (!j.id) return clear(box); // nothing to follow (the server restarted)
-    if (!titled || j.running) {
-      clear(head).append(h('h3', {}, j.kind === 'deploy' ? 'Updating from GitHub' : 'Installing & building'), h('span', { class: 'small muted' }, 'You can leave this page, it keeps going'));
-      titled = true;
-    }
     bar.update(j);
     if (j.running) return setTimeout(tick, 1000);
-    clear(head).append(h('h3', {}, j.ok ? 'Your website is updated' : 'Something went wrong'), h('button', { class: 'btn sm', onclick: () => clear(box) }, 'Hide'));
+    clear(bar.actions).append(h('button', { class: 'btn sm ghost', onclick: () => clear(box) }, 'Hide'));
     if (!j.ok) {
       const details = async (btn) =>
         busy(btn, async () => {
@@ -762,9 +756,9 @@ function watchDeploy(name, box, onDone) {
       foot.append(
         h(
           'div',
-          { style: 'margin-top:14px' },
+          { style: 'margin-top:10px' },
           notice('bad', h('div', {}, j.error || 'The deploy stopped.'), j.hint && h('div', { class: 'pbar-hint' }, j.hint), h('div', { class: 'small muted', style: 'margin-top:4px' }, 'Copy the details to see exactly what happened, fix the problem and try again.')),
-          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn sm', onclick: (e) => details(e.currentTarget) }, icon('copy'), 'Copy Details')),
+          h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn sm', onclick: (e) => details(e.currentTarget) }, icon('copy'), 'Copy Details')),
         ),
       );
     }

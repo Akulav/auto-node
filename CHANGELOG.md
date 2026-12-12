@@ -4,6 +4,10 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- The deploy progress card is compact (two short rows: step, status, checklist and percentage, then the bar), so a website's Overview still fits on a 1366×768 screen without scrolling while a deploy runs. On phones the checklist moves to its own line.
+
 ## [2.1.0] - 2026-12-13
 
 ### Changed

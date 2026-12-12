@@ -402,7 +402,9 @@ export function progressBar() {
   const pct = h('span', { class: 'pbar-pct' }, '0%');
   const detail = h('div', { class: 'pbar-detail ellipsis' });
   const steps = h('ol', { class: 'pbar-steps' });
-  const el = h('div', { class: 'pbar running' }, h('div', { class: 'pbar-top' }, title, pct), track, detail, steps);
+  const actions = h('span', { class: 'pbar-actions' }); // callers put a button here (e.g. "Hide")
+  // Two short rows, so the card hardly makes the page longer: step, last printed line, checklist and percentage, then the bar.
+  const el = h('div', { class: 'pbar running' }, h('div', { class: 'pbar-top' }, title, detail, steps, pct, actions), track);
   let job = null;
   let got = 0;
   let shown = 0;
@@ -448,6 +450,7 @@ export function progressBar() {
 
   return {
     el,
+    actions,
     update(j) {
       if (job && j.id !== job.id) shown = 0; // a new job (a queued deploy) starts from the beginning
       job = j;
