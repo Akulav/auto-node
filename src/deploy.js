@@ -342,18 +342,19 @@ export function pickBuild(site) {
 }
 
 /**
- * Steps a deploy goes through, in order, with how much of the progress bar each one fills
- * (rough share of a typical deploy's time; the dashboard eases the bar along inside a step).
+ * Steps a deploy goes through, in order: the label shown while it runs, a one-word name for the
+ * checklist, and how much of the progress bar it fills (rough share of a typical deploy's time;
+ * the dashboard eases the bar along inside a step).
  */
 export const STEPS = {
-  download: ['Downloading the new code', 12],
-  check: ['Checking your files', 4],
-  snapshot: ['Saving a snapshot', 6],
-  apply: ['Applying the update', 4],
-  tools: ['Preparing the build tools', 20],
-  install: ['Installing packages', 28],
-  build: ['Building', 30],
-  restart: ['Restarting the website', 6],
+  download: ['Downloading the new code', 'Download', 12],
+  check: ['Checking your files', 'Check', 4],
+  snapshot: ['Saving a snapshot', 'Snapshot', 6],
+  apply: ['Applying the update', 'Apply', 4],
+  tools: ['Preparing the build tools', 'Tools', 20],
+  install: ['Installing packages', 'Install', 28],
+  build: ['Building', 'Build', 30],
+  restart: ['Restarting the website', 'Restart', 6],
 };
 
 /** Which steps a deploy of this site will run, given what is on disk now. */
@@ -394,7 +395,7 @@ export function jobProgress(name) {
     error: j.error,
     hint: j.hint || null,
     kind: j.kind,
-    steps: j.steps.map((st) => ({ id: st.id, label: STEPS[st.id][0], weight: STEPS[st.id][1], state: st.state })),
+    steps: j.steps.map((st) => ({ id: st.id, label: STEPS[st.id][0], short: STEPS[st.id][1], weight: STEPS[st.id][2], state: st.state })),
     stepMs: j.stepAt ? Date.now() - j.stepAt : 0,
     detail: j.running ? lastLine(j.log) : '',
   };

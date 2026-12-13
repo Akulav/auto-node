@@ -443,7 +443,7 @@ export function progressBar() {
     stepsKey = key;
     clear(steps).append(
       ...job.steps.map((s) =>
-        h('li', { class: s.state }, h('span', { class: 'mark' }, s.state === 'done' ? icon('check') : s.state === 'failed' ? icon('warn') : s.state === 'active' ? h('span', { class: 'spin' }) : null), s.label),
+        h('li', { class: s.state, title: s.label }, h('span', { class: 'mark' }, s.state === 'done' ? icon('check') : s.state === 'failed' ? icon('warn') : s.state === 'active' ? h('span', { class: 'spin' }) : null), s.short || s.label),
       ),
     );
   };

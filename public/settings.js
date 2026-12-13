@@ -49,7 +49,7 @@ function generalTab(s) {
     busy(e.currentTarget, async () => {
       // Same progress bar as deploys: download (the request), then the restart (until the dashboard answers again).
       const bar = progressBar();
-      const job = (download, restart, extra = {}) => ({ id: 'update', running: true, stepMs: 0, steps: [{ id: 'download', label: 'Downloading the update', weight: 50, state: download }, { id: 'restart', label: 'Restarting AutoNode', weight: 50, state: restart }], ...extra });
+      const job = (download, restart, extra = {}) => ({ id: 'update', running: true, stepMs: 0, steps: [{ id: 'download', label: 'Downloading the update', short: 'Download', weight: 50, state: download }, { id: 'restart', label: 'Restarting AutoNode', short: 'Restart', weight: 50, state: restart }], ...extra });
       bar.update(job('active', 'todo'));
       const close = sheet(() => h('div', {}, h('h2', { style: 'margin-bottom:6px' }, 'Updating AutoNode'), h('p', { class: 'muted small', style: 'margin-bottom:18px' }, 'Your websites keep running. This page reloads by itself.'), bar.el));
       try {

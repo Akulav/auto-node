@@ -7,6 +7,7 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 ### Changed
 
 - The deploy progress card is compact (two short rows: step, status, checklist and percentage, then the bar), so a website's Overview still fits on a 1366×768 screen without scrolling while a deploy runs. On phones the checklist moves to its own line.
+- The checklist uses one-word step names (Download, Check, Build…; the full name is on hover) and never spills out of the card: a GitHub deploy's eight steps used to push past the right edge.
 
 ## [2.1.0] - 2026-12-13
 
