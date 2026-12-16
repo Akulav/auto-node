@@ -6,6 +6,7 @@ All notable changes to AutoNode are documented here. The format follows [Keep a 
 
 ### Changed
 
+- Rust websites no longer fill the disk: after each successful build, everything cargo left in `target/` is deleted except the finished program (and other programs and `.so` files at the top of `target/release`), so the website can still restart. The deploy log says how much space came back. Each build now starts from scratch, so it takes as long as the first one. Not done for a custom build command or a start command that runs cargo.
 - The deploy progress card is compact (two short rows: step, status, checklist and percentage, then the bar), so a website's Overview still fits on a 1366×768 screen without scrolling while a deploy runs. On phones the checklist moves to its own line.
 - The checklist uses one-word step names (Download, Check, Build…; the full name is on hover) and never spills out of the card: a GitHub deploy's eight steps used to push past the right edge.
 

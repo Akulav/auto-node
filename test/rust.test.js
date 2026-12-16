@@ -210,3 +210,45 @@ test('disk usage counts target/ as build files; snapshots skip it', async (t) =>
   assert.ok(fs.existsSync(path.join(dir, 'src', 'target', 'keep.rs')), 'only the top-level target/ is skipped');
   assert.equal(fs.existsSync(path.join(dir, 'target')), false, 'build output is not in snapshots');
 });
+
+test('after a build only the finished program stays in target/', async () => {
+  const site = await siteWith({ 'Cargo.toml': '[package]\nname = "p"\n', 'src/main.rs': 'fn main() {}' });
+  const dir = sites.siteDir(site.name);
+  const put = (rel, size, mode = 0o644) => {
+    const p = path.join(dir, 'target', rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, 'x'.repeat(size));
+    fs.chmodSync(p, mode);
+  };
+  put('release/deps/p-0123abcd', 5000, 0o755);
+  fs.linkSync(path.join(dir, 'target/release/deps/p-0123abcd'), path.join(dir, 'target/release/p')); // cargo hard-links the program
+  put('release/libplugin.so', 100, 0o644);
+  put('release/p.d', 100);
+  put('release/libp.rlib', 100);
+  put('release/.cargo-lock', 0);
+  put('release/build/openssl-1/out/lib.a', 3000);
+  put('release/incremental/p-1/s.bin', 2000);
+  put('release/.fingerprint/p-1/dep', 100);
+  put('debug/p', 4000, 0o755);
+  put('CACHEDIR.TAG', 10);
+
+  const freed = await rust.trimTarget(dir);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'target')), ['release']);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'target', 'release')).sort(), ['libplugin.so', 'p']);
+  assert.equal(fs.readFileSync(path.join(dir, 'target/release/p'), 'utf8').length, 5000, 'the program survives deps/ going away');
+  assert.equal(freed, 100 * 3 + 3000 + 2000 + 4000 + 10, 'the program\'s hard link in deps/ is not counted as freed');
+  assert.ok(fs.existsSync(path.join(dir, 'src', 'main.rs')));
+  assert.equal(await rust.trimTarget(dir), 0, 'nothing more to remove');
+});
+
+test('trimming never follows a target/ that is a link', async (t) => {
+  if (process.platform === 'win32') return t.skip('needs symlinks');
+  const site = await siteWith({ 'Cargo.toml': '[package]\nname = "p"\n' });
+  const outside = fs.mkdtempSync(path.join(tmp, 'outside-'));
+  fs.mkdirSync(path.join(outside, 'release', 'deps'), { recursive: true });
+  fs.writeFileSync(path.join(outside, 'precious'), 'keep me');
+  fs.symlinkSync(outside, path.join(sites.siteDir(site.name), 'target'));
+  assert.equal(await rust.trimTarget(sites.siteDir(site.name)), 0);
+  assert.ok(fs.existsSync(path.join(outside, 'precious')));
+  assert.ok(fs.existsSync(path.join(outside, 'release', 'deps')));
+});

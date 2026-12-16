@@ -30,7 +30,7 @@ Your websites, your server: domains, HTTPS, GitHub deploys, files, logs and live
 | --- | --- |
 | **Live overview** | CPU, memory, free disk space and temperature in real time, side by side with history charts, plus network speed and uptime. The temperature card leads with the processor and turns orange or red as a part nears its safe limit. |
 | **Websites** | Create a site from a starter page, a GitHub repo or your own files. Start, stop and restart with one click. Each site runs as its own system service and survives reboots. |
-| **Node.js and Rust** | AutoNode sees what kind of website it is. Node.js: `npm`/`pnpm`/`yarn` install, `npm run build`, `npm start`. Rust (a `Cargo.toml`): `cargo build --release`, then the program from `target/release/`. Your own start, install and build commands always win. |
+| **Node.js and Rust** | AutoNode sees what kind of website it is. Node.js: `npm`/`pnpm`/`yarn` install, `npm run build`, `npm start`. Rust (a `Cargo.toml`): `cargo build --release`, then the program from `target/release/`. After each build only the finished program is kept: cargo's build leftovers (often gigabytes) are deleted, so every build starts fresh. Your own start, install and build commands always win. |
 | **Files** | Browse, upload (files, whole folders or a .zip), edit, rename, download and delete — right in the browser. |
 | **Logs** | Everything your site prints, streamed live. |
 | **Domains** | Step-by-step Cloudflare setup. Paste an API token and AutoNode creates DNS records, keeps them pointed at your home IP (dynamic DNS) and connects subdomains like `blog.akulav.com`. |

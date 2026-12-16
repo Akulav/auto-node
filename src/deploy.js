@@ -368,6 +368,9 @@ export function planSteps(site, pull) {
 }
 
 /** The last line the job printed (no colour codes), for a quiet "what's happening" line under the bar. */
+/** Bytes as "340 MB" / "1.2 GB" for the deploy log. */
+const mb = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+
 function lastLine(buf) {
   const strip = (t) => t.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split('\r').pop().trim();
   const p = strip(buf.partial || '');
@@ -553,6 +556,16 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
         step('build');
         say(`\n[${stamp()}] ${cargoBuild ? 'Building with cargo (the first build can take several minutes)…' : 'Building…'}\n`);
         await runInSite(name, build, say);
+        // Keep only the finished program, not the gigabytes cargo leaves behind. Skipped when the
+        // start command runs cargo itself (it would rebuild from scratch on every start).
+        if (cargoBuild && !rust.usesCargo(site.startCommand)) {
+          try {
+            const freed = await rust.trimTarget(siteDir(name));
+            if (freed) say(`[${stamp()}] Removed ${mb(freed)} of build leftovers; kept the program.\n`);
+          } catch (err) {
+            say(`[${stamp()}] Could not remove the build leftovers (${err.message}). The website is not affected.\n`);
+          }
+        }
       }
       step('restart');
       say(`\n[${stamp()}] Restarting website…\n`);

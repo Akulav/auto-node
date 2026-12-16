@@ -89,7 +89,7 @@ Every site gets the `autonode` user's `~/.cargo/bin` (`/var/lib/autonode/home/.c
    - Files matched by the site's **locks** (`src/locks.js`: exact paths, `folder/`, globs) are always copied aside and restored.
    - Every kept/overwritten file is first copied to `/var/lib/autonode/rescued/<site>/<timestamp>-kept|overwritten/`.
 3. Install: `npm ci` (lockfile) / `npm install`, or pnpm/yarn if their lockfile and binary exist, or the custom command. Rust sites skip it (cargo fetches crates while building).
-4. Build: `npm run build` if a build script exists; for Rust `cargo build --release --locked` (without `--locked` when there's no `Cargo.lock`); or the custom command
+4. Build: `npm run build` if a build script exists; for Rust `cargo build --release --locked` (without `--locked` when there's no `Cargo.lock`); or the custom command. After the default cargo build, `rust.trimTarget()` deletes everything in `target/` except the finished programs at the top of `target/release` (the one `Cargo.toml` names, other executables, `.so` files), so the site can restart but the next build starts from scratch. Skipped for a custom build command or a start command that runs cargo; a `target/` that is a link is never touched.
 5. Restart the service
 
 Private repositories use a fine-grained token passed through `GIT_CONFIG_*` environment variables (never written to `.git/config` and not visible in `ps`).

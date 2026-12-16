@@ -102,6 +102,80 @@ export function buildCommand(dir) {
   return fs.existsSync(path.join(dir, 'Cargo.lock')) ? 'cargo build --release --locked' : 'cargo build --release';
 }
 
+/** A real folder: not a link to one (the repository decides what is in a site folder). */
+function isRealDir(p) {
+  try {
+    return fs.lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Bytes in a file or folder, without following links; files in `skip` (dev:ino, hard links to kept files) count 0. */
+async function treeSize(p, skip) {
+  let st;
+  try {
+    st = await fs.promises.lstat(p);
+  } catch {
+    return 0;
+  }
+  if (!st.isDirectory()) return skip.has(`${st.dev}:${st.ino}`) ? 0 : st.size;
+  let n = 0;
+  for (const e of await fs.promises.readdir(p).catch(() => [])) n += await treeSize(path.join(p, e), skip);
+  return n;
+}
+
+/**
+ * What stays in target/release after a build is trimmed: the program Cargo.toml names, other
+ * finished programs (regular, executable files) and shared libraries. Not dependency info (.d)
+ * or Rust libraries (.rlib).
+ */
+function keepInRelease(name, st, bin) {
+  if (!st.isFile()) return false;
+  if (name === bin) return true;
+  if (name.startsWith('.')) return false;
+  if (/\.so(\.\d+)*$/.test(name)) return true;
+  return (st.mode & 0o111) !== 0 && !/\.(d|rlib|rmeta)$/.test(name);
+}
+
+/**
+ * After a successful `cargo build --release`, delete everything cargo left in target/ except
+ * the finished programs at the top of target/release, so the website can still restart.
+ * Gone: deps/, build/, incremental/, .fingerprint/, examples/, debug builds and the rest.
+ * The programs at the top of target/release are hard links, so they survive deps/ going away.
+ * The next build starts from scratch. Never follows links: a target/ that is a link is left alone.
+ * Returns the bytes freed.
+ */
+export async function trimTarget(dir) {
+  const target = path.join(dir, 'target');
+  if (!isRealDir(target)) return 0;
+  const release = path.join(target, 'release');
+  const cargo = readCargo(dir);
+  const bin = cargo && binaryName(cargo);
+  // Decide what stays first, so the hard links to it in deps/ are not counted as freed space.
+  const kept = new Set();
+  const dropInRelease = [];
+  if (isRealDir(release)) {
+    for (const name of await fs.promises.readdir(release)) {
+      const st = await fs.promises.lstat(path.join(release, name)).catch(() => null);
+      if (!st) continue;
+      if (keepInRelease(name, st, bin)) kept.add(`${st.dev}:${st.ino}`);
+      else dropInRelease.push(path.join(release, name));
+    }
+  }
+  let freed = 0;
+  const drop = async (p) => {
+    freed += await treeSize(p, kept);
+    await fs.promises.rm(p, { recursive: true, force: true }); // rm never follows symlinks
+  };
+  for (const e of await fs.promises.readdir(target, { withFileTypes: true })) {
+    if (e.name === 'release' && e.isDirectory()) continue;
+    await drop(path.join(target, e.name));
+  }
+  for (const p of dropInRelease) await drop(p);
+  return freed;
+}
+
 const isExec = (p) => {
   try {
     fs.accessSync(p, fs.constants.X_OK);
