@@ -4,7 +4,7 @@ Notes for AI coding assistants working on AutoNode (made by Akulav).
 
 ## What this is
 
-A Linux-only control panel for hosting Node.js websites: one root daemon (`bin/autonode.js serve`) serving a LAN dashboard on :7070 and a reverse proxy on :80/:443, with each website as its own systemd service running as the `autonode` user. See `docs/ARCHITECTURE.md`.
+A Linux-only control panel for hosting Node.js websites: one root daemon (`bin/autonode.js serve`) serving a LAN dashboard on :7070 and a reverse proxy on :80/:443, with each website as its own systemd service running as its own Linux user (`autonode-<name>`, `src/siteusers.js`); the shared `autonode` user only owns the Rust toolchain. See `docs/ARCHITECTURE.md`.
 
 ## Rules
 
@@ -12,7 +12,7 @@ A Linux-only control panel for hosting Node.js websites: one root daemon (`bin/a
 - **No build step** for the frontend. `public/app.js` builds DOM with `h()`; never use `innerHTML` with data (only the constant `ICONS`).
 - **Plain language in the UI.** Users are not sysadmins: "Fixed address", not "static IPv4 lease". Errors are full sentences that say what to do.
 - **Keep design tokens in `:root`** in `public/app.css` with the dark-mode override block; reuse existing components (`.card`, `.list > .item`, `.pill`, `.btn`, `sheet()`, `confirmSheet()`).
-- **Security:** every file path goes through `files.resolveInSite()`; secrets stay root-only (mode 0600); strip tokens with `publicSite()` before sending to the browser; new API routes are authenticated unless passed `{ open: true }`.
+- **Security:** commands for a website run as its own user (`siteUser(name)`), never root or another website's user; site units must keep unprivileged user namespaces and mounts allowed (no `RestrictNamespaces`, `PrivateUsers`, `ProtectProc` or a blocking `SystemCallFilter`); every file path goes through `files.resolveInSite()`; secrets stay root-only (mode 0600); strip tokens with `publicSite()` before sending to the browser; new API routes are authenticated unless passed `{ open: true }`.
 - **Branding:** keep "Made with ♥ by Akulav" in the sidebar, login screen, Settings → About, CLI help and README.
 
 ## Commands

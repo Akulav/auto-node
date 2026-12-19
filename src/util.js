@@ -96,6 +96,9 @@ export function which(bin) {
   return found;
 }
 
+/** Look for a program again next time (it was just installed). */
+export const forgetWhich = (bin) => whichCache.delete(bin);
+
 export function readBody(req, limit = 1024 * 1024, { timeoutMs = 0 } = {}) {
   return new Promise((resolve, reject) => {
     const chunks = [];

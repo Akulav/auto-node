@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import * as config from './config.js';
-import { getSite, siteDir, siteKind, needsRust, runInSite, restartSite, newSecret, fixOwnership } from './sites.js';
+import { getSite, siteDir, siteKind, needsRust, runInSite, restartSite, newSecret, fixOwnership, prepareSite } from './sites.js';
 import * as rust from './rust.js';
-import { siteUser } from './runner.js';
+import { siteUser, toolUser, siteHome } from './siteusers.js';
 import { matcher, lockedFiles, addLocks } from './locks.js';
 import * as snapshots from './snapshots.js';
 import * as history from './history.js';
@@ -19,9 +19,9 @@ import { visitorIp } from './proxy.js';
 const jobs = new Map(); // name -> { running, log, startedAt, finishedAt, ok, error, again }
 
 export function gitEnv(site) {
-  // Minimal environment: git runs as the site user and shouldn't see the root daemon's variables.
+  // Minimal environment: git runs as the website's own user and shouldn't see the root daemon's variables.
   const base = config.DEV ? process.env : { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8' };
-  const env = { ...base, GIT_TERMINAL_PROMPT: '0', HOME: config.paths.homeDir };
+  const env = { ...base, GIT_TERMINAL_PROMPT: '0', HOME: siteHome(site.name) };
   // Only https for remotes (no file://, ssh:// or ext:: helpers), whatever .git/config in the site folder says.
   const extra = [
     ['protocol.allow', 'never'],
@@ -45,8 +45,15 @@ export function gitEnv(site) {
   return env;
 }
 
+/** The website's own user, or an error on a real server where it is missing (git never runs as root). */
+async function userOf(name) {
+  const ids = await siteUser(name);
+  if (!ids && !config.DEV) throw new HttpError(500, `The website "${name}" has no Linux user of its own yet. Restart AutoNode to create it.`);
+  return ids;
+}
+
 async function git(site, args, onData, input) {
-  const ids = await siteUser();
+  const ids = await userOf(site.name);
   // core.fileMode=false: permission changes (chown/chmod by AutoNode) are not edits.
   const r = await run('git', ['-c', 'core.fileMode=false', ...args], { cwd: siteDir(site.name), env: gitEnv(site), uid: ids?.uid, gid: ids?.gid, onData, input, timeout: 10 * 60_000 });
   if (r.code !== 0) {
@@ -89,10 +96,10 @@ export async function connectRepo(name, { repo, branch, token, autoUpdate, inter
   };
   if (!BRANCH_RE.test(gitCfg.branch)) throw new HttpError(400, 'Invalid branch name.');
   // Verify access before saving.
-  // As the site user, like every other git call: root never talks to a server the dashboard typed in.
-  const ids = await siteUser();
-  if (!config.DEV) fs.mkdirSync(config.paths.homeDir, { recursive: true });
-  const probe = await run('git', ['ls-remote', '--heads', gitCfg.repo, gitCfg.branch], { cwd: config.DEV ? undefined : config.paths.homeDir, env: gitEnv({ git: gitCfg }), uid: ids?.uid, gid: ids?.gid, timeout: 60_000 });
+  // As the website's user, like every other git call: root never talks to a server the dashboard typed in.
+  if (!config.DEV) await prepareSite(name);
+  const ids = await userOf(name);
+  const probe = await run('git', ['ls-remote', '--heads', gitCfg.repo, gitCfg.branch], { cwd: config.DEV ? undefined : siteHome(name), env: gitEnv({ name, git: gitCfg }), uid: ids?.uid, gid: ids?.gid, timeout: 60_000 });
   if (probe.code !== 0) {
     throw new HttpError(400, /Authentication|could not read|403|not found/i.test(probe.stderr) ? "Couldn't access that repository. If it's private, add an access token." : probe.stderr.trim());
   }
@@ -139,7 +146,7 @@ export async function checkForUpdates(name) {
   if (!site.git) throw new HttpError(400, 'This website is not connected to GitHub.');
   // Two git commands in the same folder at once can trip over each other's lock files.
   if (jobs.get(name)?.running) throw new HttpError(409, 'A deploy is running. Check again when it finishes.');
-  await fixOwnership(siteDir(name));
+  await fixOwnership(name, siteDir(name));
   await ensureRepo(site);
   await git(site, ['fetch', '-q', '--depth', '50', 'origin', site.git.branch]);
   const remote = await git(site, ['rev-parse', 'FETCH_HEAD']);
@@ -462,7 +469,8 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
       say(`[${stamp()}] Starting (${reason})\n`);
       if (pull && site.git) {
         step('download');
-        await fixOwnership(siteDir(name));
+        await prepareSite(name);
+        await fixOwnership(name, siteDir(name));
         say(`[${stamp()}] Downloading ${ref ? `commit ${ref}` : 'latest code'} from ${site.git.repo.replace(/\.git$/, '')} (${site.git.branch})…\n`);
         await ensureRepo(site, say);
         await git(site, ['fetch', '--depth', '50', 'origin', site.git.branch], say);
@@ -533,7 +541,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
           say(`[${stamp()}] Kept the server version of: ${keepNow.join(', ')}\n`);
         }
         if (overwrite.length) say(`[${stamp()}] Replaced with the GitHub version (old copies saved above): ${overwrite.join(', ')}\n`);
-        await fixOwnership(siteDir(name));
+        await fixOwnership(name, siteDir(name));
         config.update((c) => {
           if (c.sites[name]?.git) c.sites[name].git.blocked = null;
         });
@@ -542,7 +550,7 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
       // Rust sites (or commands that call cargo): install the build tools and Rust itself the first time (quick once they are there).
       if (needsRust(getSite(name))) {
         step('tools');
-        await rust.ensureToolchain({ say, ids: await siteUser() });
+        await rust.ensureToolchain({ say, ids: await toolUser(), dir: siteDir(name) });
       }
       const install = pickInstall(site);
       if (install) {

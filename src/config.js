@@ -23,7 +23,10 @@ export const paths = {
   sitesDir: path.join(dataDir, 'sites'),
   // Start scripts must be readable by the site user, so they can't live in the root-only configDir.
   runDir: path.join(dataDir, 'run'),
+  // The shared Rust toolchain (rustup, cargo), owned by SITE_USER: websites can run it, not change it.
   homeDir: path.join(dataDir, 'home'),
+  // Each website's own home folder (npm and cargo caches), owned by its own user.
+  homesDir: path.join(dataDir, 'homes'),
   tmpDir: path.join(dataDir, 'tmp'),
   // Each website's DATA_DIR: never touched by deploys, rollbacks or "clean".
   siteDataRoot: path.join(dataDir, 'sitedata'),
@@ -37,7 +40,10 @@ export const paths = {
   unitDir: DEV ? path.join(devRoot, 'systemd') : '/etc/systemd/system',
 };
 
-/** The unprivileged Linux account that runs the websites. */
+/**
+ * The unprivileged Linux account that owns the shared Rust toolchain. Websites don't run as
+ * it: each has its own user (see siteusers.js).
+ */
 export const SITE_USER = 'autonode';
 
 function defaults() {
@@ -61,16 +67,23 @@ let rev = 0;
 export const revision = () => rev;
 
 function ensureDirs() {
-  const all = [paths.configDir, paths.certsDir, paths.envDir, paths.dataDir, paths.sitesDir, paths.runDir, paths.homeDir, paths.tmpDir, paths.siteDataRoot];
+  const all = [paths.configDir, paths.certsDir, paths.envDir, paths.dataDir, paths.sitesDir, paths.runDir, paths.homeDir, paths.homesDir, paths.tmpDir, paths.siteDataRoot];
   const rootOnly = [paths.snapshotsDir, paths.rescuedDir, paths.historyDir, paths.backupsDir, paths.visitorsDir];
+  // Root-owned parents of the per-website folders: each website can pass through to its own
+  // folder (which only it can open) but can't list the others or create anything here.
+  const passThrough = [paths.sitesDir, paths.siteDataRoot, paths.homesDir];
   for (const d of [...all, ...rootOnly]) fs.mkdirSync(d, { recursive: true });
   try {
     fs.chmodSync(paths.configDir, 0o700); // secrets: root only
     fs.chmodSync(paths.tmpDir, 0o700);
     for (const d of rootOnly) fs.chmodSync(d, 0o700); // snapshots/backups hold site data and keys
-    fs.chmodSync(paths.siteDataRoot, 0o755);
-    fs.chmodSync(paths.dataDir, 0o755); // site user must be able to reach sites/ and run/
-    fs.chmodSync(paths.runDir, 0o755); // root-owned: readable, not writable, by the site user
+    fs.chmodSync(paths.dataDir, 0o755); // websites must be able to reach sites/, run/ and the toolchain
+    fs.chmodSync(paths.runDir, 0o755); // root-owned: readable, not writable, by the websites
+    if (!DEV) {
+      // Older versions gave sites/ to the shared site user, which let any website add folders there.
+      for (const d of passThrough) fs.chownSync(d, 0, 0);
+      for (const d of passThrough) fs.chmodSync(d, 0o711);
+    }
   } catch {}
 }
 

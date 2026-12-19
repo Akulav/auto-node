@@ -177,7 +177,7 @@ File routes accept `?area=data` to work in the site's DATA_DIR instead of its co
 
 | Method | Path | Body | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/settings` | | Version, update, web server, snapshot, HTTPS and remote-access state |
+| GET | `/api/settings` | | Version, update, web server, snapshot, HTTPS and remote-access state; `portIsolation: { active, reason }` says whether websites are kept from connecting to each other's ports |
 | PATCH | `/api/settings` | `{ selfUpdateAuto?, redirectHttps?, dashboardHttps? }` | With `dashboardHttps` returns the new `url`; turning HTTPS off also turns remote access off (`remoteTurnedOff`) |
 | PATCH | `/api/snapshots` | `{ keep }` | Snapshots kept per website (1–50) |
 | GET | `/api/update` | | Check for AutoNode updates |

@@ -104,7 +104,9 @@ test('webhook: an address that keeps sending wrong signatures is paused', async 
 });
 
 test('git: the access token only goes to the repository server, and only https remotes are allowed', () => {
-  const env = deploy.gitEnv({ git: { repo: 'https://github.com/a/b.git', token: 'tok' } });
+  const env = deploy.gitEnv({ name: 'blog', git: { repo: 'https://github.com/a/b.git', token: 'tok' } });
+  // git runs in the website's own home, never a home other websites share.
+  assert.equal(env.HOME, path.join(config.paths.homesDir, 'blog'));
   const pairs = Object.fromEntries(Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [env[`GIT_CONFIG_KEY_${i}`], env[`GIT_CONFIG_VALUE_${i}`]]));
   assert.equal(pairs['http.extraHeader'], undefined, 'never a header for every server');
   assert.match(pairs['http.https://github.com/.extraHeader'], /^Authorization: Basic /);

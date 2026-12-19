@@ -2,9 +2,22 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-19
+
+Every website now runs as its own Linux user, so a hacked or misbehaving website can't read, change, signal or connect to another one. Existing websites move over by themselves when AutoNode updates: nothing to do on the server.
+
+### Security
+
+- **One Linux user per website.** Each website runs, deploys and builds as `autonode-<name>` (a system user with no password or login shell) instead of the shared `autonode` user. Its folder, its DATA_DIR and a new home folder of its own (`/var/lib/autonode/homes/<name>`, for npm's and cargo's caches) belong to it alone (mode 700); `sites/`, `sitedata/` and `homes/` only let each website through to its own folder. Websites can no longer read each other's files, `.env` values or process environments, or send each other signals. Git, installs, builds, file changes from the dashboard, unzip and snapshot restores run as the website's own user.
+- **Websites can't connect to each other's ports.** An nftables rule lets only AutoNode (the proxy, health checks) and the website itself open a connection to a website's local port. AutoNode installs `nftables` once if it's missing. Where nftables can't be used, everything else works as before, the log says why, and `GET /api/settings` reports it as `portIsolation`.
+- On Linux without systemd, websites now run as their own user too (they used to run as root).
+- The npm and cargo caches all websites shared are deleted once: any website could have changed them.
 
 ### Changed
+
+- On start, AutoNode creates the missing users, hands each website its folders and restarts it as its own user. Deleting a website removes its user, group and home folder.
+- Rust is still installed once and shared, owned by the `autonode` user; websites run it read-only. A project that pins a toolchain in `rust-toolchain.toml` or `rust-toolchain` gets that toolchain installed during the deploy (websites can't install it themselves any more).
+- Website services still allow unprivileged user namespaces and mounts, so websites that build their own sandboxes (like Workshop) keep working.
 
 - Rust websites no longer fill the disk: after each successful build, everything cargo left in `target/` is deleted except the finished program (and other programs and `.so` files at the top of `target/release`), so the website can still restart. The deploy log says how much space came back. Each build now starts from scratch, so it takes as long as the first one. Not done for a custom build command or a start command that runs cargo.
 - The deploy progress card is compact (two short rows: step, status, checklist and percentage, then the bar), so a website's Overview still fits on a 1366×768 screen without scrolling while a deploy runs. On phones the checklist moves to its own line.

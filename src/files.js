@@ -4,7 +4,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { siteDir, siteDataDir, ensureDataDir, fixOwnership, getSite } from './sites.js';
+import * as config from './config.js';
 import { HttpError, run, which, isLinux } from './util.js';
+
+const isDev = () => config.DEV;
 
 const MAX_EDIT = 2 * 1024 * 1024;
 const HIDDEN_HEAVY = new Set(['node_modules', '.git']);
@@ -19,8 +22,8 @@ function rootOf(scoped) {
   const [name, area] = String(scoped).split('@');
   getSite(name);
   const dir = area === 'data' ? siteDataDir(name) : siteDir(name);
-  // We run as root: a folder created here must be handed to the site user, or the website can't write to it.
-  if (fs.mkdirSync(dir, { recursive: true })) (area === 'data' ? ensureDataDir(name) : fixOwnership(dir)).catch(() => {});
+  // We run as root: a folder created here must be handed to the website's user, or the website can't write to it.
+  if (fs.mkdirSync(dir, { recursive: true })) (area === 'data' ? ensureDataDir(name) : fixOwnership(name, dir)).catch(() => {});
   return dir;
 }
 
@@ -196,11 +199,14 @@ export function readText(name, rel) {
   }
 }
 
-/** Hand a new file and any folders created for it to the site user (non-recursive, cheap). */
+/** The website a resolved root belongs to: …/sites/<name> or …/sitedata/<name>. */
+const siteOf = (root) => path.basename(root);
+
+/** Hand a new file and any folders created for it to the website's user (non-recursive, cheap). */
 async function giveToSite(root, full) {
   const chain = [];
   for (let p = full; p !== root && p.startsWith(root); p = path.dirname(p)) chain.push(p);
-  await chownEach(chain);
+  await chownEach(siteOf(root), chain);
 }
 
 /** Save an edited file. All-or-nothing: a full disk or a crash never leaves half a file. */
@@ -231,9 +237,9 @@ export async function placeUpload(name, rel, tmpFile) {
   await giveToSite(root, full);
 }
 
-async function chownEach(list) {
-  const { siteUser } = await import('./runner.js');
-  const ids = await siteUser();
+async function chownEach(name, list) {
+  const { siteUser } = await import('./siteusers.js');
+  const ids = await siteUser(name);
   if (!ids) return;
   for (const p of list) {
     try {
@@ -250,13 +256,16 @@ async function chownEach(list) {
  * Returns false when there is no site user (dev mode), so the caller does it directly.
  */
 async function asSiteUser(root, cmd, args, what) {
-  const { siteUser } = await import('./runner.js');
-  const ids = await siteUser();
-  if (!ids) return false;
+  const { siteUser } = await import('./siteusers.js');
+  const ids = await siteUser(siteOf(root));
+  if (!ids) {
+    if (!isLinux || isDev()) return false;
+    throw new HttpError(500, "This website has no Linux user of its own yet, so AutoNode won't change its files. Restart AutoNode to create it.");
+  }
   const attempt = () => run(cmd, args, { cwd: root, uid: ids.uid, gid: ids.gid, quiet: true, timeout: 10 * 60_000 });
   let r = await attempt();
   if (r.code !== 0 && /permission denied|operation not permitted/i.test(r.stderr)) {
-    await fixOwnership(root);
+    await fixOwnership(siteOf(root), root);
     r = await attempt();
   }
   if (r.code !== 0) throw new HttpError(400, `Couldn't ${what}: ${r.stderr.trim().split('\n').pop() || `${cmd} failed`}`);
@@ -287,13 +296,15 @@ export async function rename(name, from, to) {
 }
 
 export async function unzip(name, rel) {
-  const { full } = resolveInSite(name, rel);
+  const { full, root } = resolveInSite(name, rel);
   if (!which('unzip')) throw new HttpError(500, 'The "unzip" program is missing. Install it with: sudo apt install unzip');
   const dest = path.dirname(full);
   // Extract as the site user, not root, so symlinks inside the archive can't write outside the site.
-  const { siteUser } = await import('./runner.js');
-  const ids = await siteUser();
-  await fixOwnership(dest);
+  const { siteUser } = await import('./siteusers.js');
+  const site = siteOf(root);
+  const ids = await siteUser(site);
+  if (!ids && isLinux && !isDev()) throw new HttpError(500, "This website has no Linux user of its own yet, so AutoNode won't unzip into it. Restart AutoNode to create it.");
+  await fixOwnership(site, dest);
   const r = await run('unzip', ['-o', '-q', full, '-d', dest], { quiet: true, uid: ids?.uid, gid: ids?.gid });
   if (r.code > 1) throw new HttpError(400, `Couldn't unzip: ${r.stderr.trim()}`);
   fs.rmSync(full, { force: true });
@@ -305,7 +316,7 @@ export async function unzip(name, rel) {
     for (const e of fs.readdirSync(inner)) fs.renameSync(path.join(inner, e), path.join(dest, e));
     fs.rmdirSync(inner);
   }
-  await fixOwnership(dest);
+  await fixOwnership(site, dest);
 }
 
 export function downloadStream(name, rel) {

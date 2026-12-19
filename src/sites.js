@@ -3,25 +3,49 @@ import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import * as config from './config.js';
-import { runner, siteUser, siteEnv } from './runner.js';
+import { runner, siteEnv } from './runner.js';
 import * as rust from './rust.js';
+import * as firewall from './firewall.js';
+import { siteUser, ensureSiteUser, removeSiteUser, chownToSite, prepareFolders, siteHome } from './siteusers.js';
 import { run, HttpError, SITE_NAME_RE, HOSTNAME_RE, ENV_KEY_RE, normalizeHostname, isLinux } from './util.js';
 
 export const siteDir = (name) => path.join(config.paths.sitesDir, name);
 export const siteDataDir = (name) => path.join(config.paths.siteDataRoot, name);
 
 /**
- * Create the website's DATA_DIR (owned by the site user, private to it).
- * Also repairs a folder that exists but belongs to root (made by an older version,
- * or by hand), which the website could read but not write to.
+ * Make sure the website has its own Linux user and that its folders (code, DATA_DIR, home)
+ * belong to that user and are private to it. Moves a website over from the shared user of
+ * older versions (or repairs folders left owned by root) on the way. Quick when all is well.
  */
+export async function prepareSite(name) {
+  await ensureSiteUser(name);
+  await prepareFolders(name, [siteDir(name), siteDataDir(name), siteHome(name)]);
+}
+
+/** Create the website's DATA_DIR (and its user and other folders if needed). */
 export async function ensureDataDir(name) {
-  const dir = siteDataDir(name);
-  const created = !fs.existsSync(dir);
-  if (created) fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
-  const ids = await siteUser();
-  if (created || (ids && fs.statSync(dir).uid !== ids.uid)) await fixOwnership(dir);
-  return dir;
+  await prepareSite(name);
+  return siteDataDir(name);
+}
+
+/**
+ * Websites shared one home folder (npm and cargo download caches) before each had its own user.
+ * Those caches could have been changed by any website, so they are dropped once; the shared
+ * home keeps only the Rust toolchain.
+ */
+export function dropSharedCaches() {
+  if (config.DEV || !isLinux) return;
+  const done = path.join(config.paths.homeDir, '.autonode-caches-dropped');
+  if (fs.existsSync(done)) return;
+  for (const d of ['.npm', '.cache', path.join('.cargo', 'registry'), path.join('.cargo', 'git')]) fs.rmSync(path.join(config.paths.homeDir, d), { recursive: true, force: true });
+  try {
+    fs.writeFileSync(done, '');
+  } catch {}
+}
+
+/** Separate the websites' ports again (after a website was added, removed or moved to another port). */
+export function syncFirewall() {
+  return firewall.sync(allSites(), async (name) => (await siteUser(name))?.uid);
 }
 
 export function getSite(name) {
@@ -59,11 +83,10 @@ async function nextPort() {
   throw new HttpError(500, 'No free port available.');
 }
 
-/** Hand files to the unprivileged site user. */
-export async function fixOwnership(target) {
+/** Hand files (recursively) to the website's own user. */
+export async function fixOwnership(name, target) {
   if (config.DEV || !isLinux) return;
-  // -h: change symlinks themselves, never what they point to (we run as root).
-  await run('chown', ['-R', '-h', `${config.SITE_USER}:${config.SITE_USER}`, target], { quiet: true });
+  await chownToSite(name, target);
 }
 
 /**
@@ -140,8 +163,8 @@ export async function createSite({ name, title, template = 'starter' }) {
   config.update((c) => {
     c.sites[name] = site;
   });
-  await fixOwnership(dir);
-  await ensureDataDir(name);
+  await prepareSite(name);
+  await syncFirewall();
   return site;
 }
 
@@ -213,6 +236,7 @@ export async function updateSite(name, patch) {
   config.update((c) => {
     c.sites[name] = next;
   });
+  if (next.port !== site.port) await syncFirewall();
   return next;
 }
 
@@ -242,7 +266,7 @@ export async function startSite(name) {
   if (!command) throw new HttpError(400, "AutoNode couldn't tell from Cargo.toml which program to start. Add a [package] name, or set the Start command in Settings (for example ./target/release/my-app).");
   // Otherwise systemd would restart "cargo: not found" every few seconds.
   if (rust.usesCargo(command) && !rust.findCargo())
-    throw new HttpError(400, `The start command uses cargo, but Rust isn't installed for the ${config.SITE_USER} user yet. Press Install & Rebuild on the Overview tab: AutoNode installs Rust, builds the website and starts it.`);
+    throw new HttpError(400, `The start command uses cargo, but Rust isn't installed on this server yet. Press Install & Rebuild on the Overview tab: AutoNode installs Rust, builds the website and starts it.`);
   await runner().start(site, command);
   config.update((c) => {
     c.sites[name].enabled = true;
@@ -266,22 +290,27 @@ export async function deleteSite(name) {
   await runner().remove(name);
   fs.rmSync(siteDir(name), { recursive: true, force: true });
   fs.rmSync(siteDataDir(name), { recursive: true, force: true });
+  fs.rmSync(siteHome(name), { recursive: true, force: true });
   for (const d of [config.paths.snapshotsDir, config.paths.rescuedDir, config.paths.historyDir]) fs.rmSync(path.join(d, name), { recursive: true, force: true });
   for (const f of [path.join(config.paths.historyDir, `${name}.json`), path.join(config.paths.visitorsDir, `${name}.json`)]) fs.rmSync(f, { force: true });
   config.update((c) => {
     delete c.sites[name];
   });
+  // After the files: nothing may be left owned by a uid that a future user could get.
+  await removeSiteUser(name);
+  await syncFirewall();
 }
 
-/** Run a shell command inside a site folder as the site user, streaming output. */
+/** Run a shell command inside a site folder as the website's own user, streaming output. */
 export async function runInSite(name, command, onData, { timeoutMs = 30 * 60_000 } = {}) {
-  const ids = await siteUser();
   const site = getSite(name);
-  await ensureDataDir(name);
+  await prepareSite(name);
+  const ids = await siteUser(name);
+  if (!ids && !config.DEV && isLinux) throw new Error(`The website "${name}" has no Linux user of its own, so AutoNode won't run its commands. Restart AutoNode to create it.`);
   // Don't hand the root daemon's own environment to website build commands.
   const base = config.DEV ? process.env : { LANG: process.env.LANG || 'C.UTF-8' };
   // Builds need devDependencies.
-  const env = { ...base, ...siteEnv(site), NODE_ENV: 'development', npm_config_cache: path.join(config.paths.homeDir, '.npm') };
+  const env = { ...base, ...siteEnv(site), NODE_ENV: 'development', npm_config_cache: path.join(siteHome(name), '.npm') };
   if (config.DEV) env.PATH = process.env.PATH;
   onData?.(`$ ${command}\n`);
   const r = await run(command, [], { cwd: siteDir(name), env, shell: config.DEV ? true : '/bin/sh', uid: ids?.uid, gid: ids?.gid, onData, timeout: timeoutMs });

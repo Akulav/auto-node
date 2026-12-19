@@ -16,6 +16,7 @@ import * as cf from './cloudflare.js';
 import * as cleanup from './cleanup.js';
 import * as activity from './activity.js';
 import { runnerKind } from './runner.js';
+import * as firewall from './firewall.js';
 import { HttpError, lanAddress } from './util.js';
 
 /* --------------------------------------------------------- staged imports */
@@ -59,6 +60,8 @@ export function publicSettings() {
     snapshotsKeep: c.snapshots.keep,
     proxy: proxy.status,
     runner: runnerKind(),
+    // Whether websites are kept from connecting to each other's ports, and if not, why.
+    portIsolation: firewall.status(),
     node: process.version,
     paths: { sitesDir: config.paths.sitesDir, siteDataRoot: config.paths.siteDataRoot },
     dashboardPort: c.dashboard.port,

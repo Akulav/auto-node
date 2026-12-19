@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import * as config from './config.js';
 import { getSite, siteDir, siteKind, fixOwnership } from './sites.js';
-import { siteUser } from './runner.js';
+import { siteUser } from './siteusers.js';
 import { lockedFiles } from './locks.js';
 import { HttpError, which, writeFileAtomic } from './util.js';
 
@@ -148,13 +148,14 @@ export async function restore(name, id) {
     // 3) Empty the website folder (rm never follows symlinks) and extract as the site user.
     const dir = siteDir(name);
     for (const e of fs.readdirSync(dir)) fs.rmSync(path.join(dir, e), { recursive: true, force: true });
-    const ids = await siteUser();
+    const ids = await siteUser(name);
+    if (!ids && !config.DEV) throw new HttpError(500, `The website "${name}" has no Linux user of its own yet. Restart AutoNode to create it.`);
     // The snapshot is root-only, so root streams it to a tar that runs as the site user and can only write the site.
     await tar(['-xzf', '-', '-C', dir], { uid: ids?.uid, gid: ids?.gid, stdin: fs.createReadStream(file) });
 
     // 4) Locked files back.
     for (const p of keep) copyNoFollow(path.join(aside, p), prepareTarget(site, p));
-    await fixOwnership(dir);
+    await fixOwnership(name, dir);
   } finally {
     fs.rmSync(aside, { recursive: true, force: true });
   }

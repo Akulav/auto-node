@@ -21,6 +21,17 @@ jobs:
       - run: npm run lint
       - run: npm test
 
+  site-users:
+    name: Per-website users and port rules (as root)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: sudo apt-get install -y -qq nftables
+      - run: sudo env "PATH=$PATH" AUTONODE_ROOT_TESTS=1 node --test test/linux-root.test.js
+
   installer:
     name: Installer script
     runs-on: ubuntu-latest

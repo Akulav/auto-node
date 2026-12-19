@@ -106,16 +106,16 @@ const commands = {
   async install() {
     requireRoot();
     const step = (s) => console.log(`${c.blue('›')} ${s}`);
-    step('Creating the "autonode" user that runs your websites');
+    step('Creating the "autonode" user that owns the shared Rust toolchain (each website gets its own user)');
     if (sh('id', ['-u', config.SITE_USER], { capture: true }).status !== 0) {
       sh('useradd', ['--system', '--home-dir', config.paths.homeDir, '--shell', '/usr/sbin/nologin', config.SITE_USER]);
     }
     step('Preparing folders');
     config.load();
-    for (const d of [config.paths.sitesDir, config.paths.homeDir]) {
-      fs.mkdirSync(d, { recursive: true });
-      sh('chown', [`${config.SITE_USER}:${config.SITE_USER}`, d]);
-    }
+    // sites/, sitedata/ and homes/ stay root's (config.load() sets them up); only the toolchain home is the shared user's.
+    fs.mkdirSync(config.paths.homeDir, { recursive: true });
+    sh('chown', [`${config.SITE_USER}:${config.SITE_USER}`, config.paths.homeDir]);
+    fs.chmodSync(config.paths.homeDir, 0o755);
 
     step('Installing the system service');
     const entry = path.join(config.APP_ROOT, 'bin', 'autonode.js');
@@ -166,6 +166,7 @@ WantedBy=multi-user.target
     sh('systemctl', ['daemon-reload']);
     console.log(`AutoNode was removed. Your websites still run and their files are in ${config.paths.sitesDir}.`);
     console.log(`To remove everything: sudo rm -rf ${config.paths.configDir} ${config.paths.dataDir} /etc/systemd/system/autonode-site-*.service`);
+    console.log('Each website also has its own Linux user (autonode-<name>); remove them with: sudo userdel <user>');
   },
 
   async status() {

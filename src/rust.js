@@ -19,8 +19,19 @@ export const BIN_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
 /** Folders where a system-wide cargo (e.g. `apt install cargo`) lives; these are on every site's PATH. */
 const SYSTEM_BIN_DIRS = ['/usr/local/bin', '/usr/bin', '/bin'];
 
-/** rustup installs into ~/.cargo/bin of the `autonode` user (HOME is config.paths.homeDir). */
+/**
+ * rustup installs once into ~/.cargo/bin of the shared `autonode` user (HOME is config.paths.homeDir),
+ * the toolchains into ~/.rustup. Websites run it from there, read-only.
+ */
 export const cargoBinDir = () => path.join(config.paths.homeDir, '.cargo', 'bin');
+export const rustupHome = () => path.join(config.paths.homeDir, '.rustup');
+
+/**
+ * Environment that lets a website's own user run the shared toolchain: rustup finds the
+ * toolchains in the shared RUSTUP_HOME, while cargo keeps its downloads (crates, git checkouts)
+ * in the website's own home, so websites never share or tamper with each other's caches.
+ */
+export const toolchainEnv = (name) => ({ RUSTUP_HOME: rustupHome(), CARGO_HOME: path.join(config.paths.homesDir, name, '.cargo') });
 
 /** 'node' (package.json, or nothing to go on) or 'rust' (a Cargo.toml without a package.json). */
 export function kindOf(dir) {
@@ -202,11 +213,11 @@ export function findCargo() {
   return null;
 }
 
-const manualInstall = () => `sudo -u ${config.SITE_USER} env HOME=${config.paths.homeDir} sh -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"`;
+const manualInstall = () => `sudo -u ${config.SITE_USER} env HOME=${config.paths.homeDir} CARGO_HOME=${config.paths.homeDir}/.cargo RUSTUP_HOME=${rustupHome()} sh -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"`;
 
 /** Shown where AutoNode can't install Rust itself (dev mode, or not Linux). */
 export function missingCargoMessage() {
-  return `Rust isn't installed for the ${config.SITE_USER} user, so this website can't be built. Install it once on the server with: ${manualInstall()} — then press Install & Rebuild again.`;
+  return `Rust isn't installed on this server, so this website can't be built. Install it once on the server with: ${manualInstall()} — then press Install & Rebuild again.`;
 }
 
 /* ------------------------------------------------- automatic installation */
@@ -287,14 +298,20 @@ async function installBuildTools(say) {
   note(say, `⚠ Couldn't install ${missing.join(', ')}. Most websites build without ${missing.length === 1 ? 'it' : 'them'}; if this build fails, install ${missing.length === 1 ? 'it' : 'them'} on the server.\n`);
 }
 
-/** Environment for rustup/cargo run as the site user. */
-const toolEnv = () => ({ HOME: config.paths.homeDir, PATH: `${cargoBinDir()}:${SYSTEM_BIN_DIRS.join(':')}`, LANG: process.env.LANG || 'C.UTF-8' });
+/** Environment for rustup run as the toolchain's owner (the shared `autonode` user). */
+const toolEnv = () => ({
+  HOME: config.paths.homeDir,
+  CARGO_HOME: path.join(config.paths.homeDir, '.cargo'),
+  RUSTUP_HOME: rustupHome(),
+  PATH: `${cargoBinDir()}:${SYSTEM_BIN_DIRS.join(':')}`,
+  LANG: process.env.LANG || 'C.UTF-8',
+});
 
 async function installRustup(say, ids) {
   const triple = rustupTriple();
   if (!triple) throw new Error(`rustup has no installer for this kind of processor (${process.arch})`);
   const url = `https://static.rust-lang.org/rustup/dist/${triple}/rustup-init`;
-  note(say, `Installing Rust for the ${config.SITE_USER} user (downloading rustup, this happens once)…\n`);
+  note(say, 'Installing Rust (downloading rustup, this happens once and all websites share it)…\n');
   const get = async (u) => {
     const res = await fetch(u, { signal: AbortSignal.timeout(5 * 60_000) });
     if (!res.ok) throw new Error(`the download from static.rust-lang.org failed (HTTP ${res.status})`);
@@ -335,15 +352,71 @@ async function repairToolchain(say, ids) {
   if (r.code !== 0) throw new Error(`rustup couldn't install the stable toolchain (exit code ${r.code})`);
 }
 
+/** Toolchain names a rust-toolchain file may ask for: a channel or version, optionally dated. */
+export const CHANNEL_RE = /^(stable|beta|nightly|\d{1,3}\.\d{1,3}(\.\d{1,3})?)(-\d{4}-\d{2}-\d{2})?$/;
+
+/**
+ * The toolchain a project pins with rust-toolchain.toml (`[toolchain] channel = "…"`) or the
+ * older one-line rust-toolchain file, or null. Untrusted: only names matching CHANNEL_RE count,
+ * and the file is opened without following links.
+ */
+export function toolchainChannel(dir) {
+  for (const name of ['rust-toolchain.toml', 'rust-toolchain']) {
+    let text;
+    try {
+      const fd = fs.openSync(path.join(dir, name), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+      try {
+        const st = fs.fstatSync(fd);
+        if (!st.isFile() || st.size > 64 * 1024) continue;
+        text = fs.readFileSync(fd, 'utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      continue;
+    }
+    let channel = null;
+    if (/^\s*\[/m.test(text) || /=/.test(text)) {
+      let table = null;
+      for (let line of text.split(/\r?\n/)) {
+        line = line.trim();
+        const header = /^\[\s*([A-Za-z0-9_.-]+)\s*\]/.exec(line);
+        if (header) table = header[1];
+        const kv = /^channel\s*=\s*(.*)$/.exec(line);
+        if (kv && table === 'toolchain') channel = tomlString(kv[1]);
+      }
+    } else channel = text.trim();
+    return channel && CHANNEL_RE.test(channel) ? channel : null;
+  }
+  return null;
+}
+
+/**
+ * Install the toolchain a project pins, as the toolchain's owner: websites can't write to the
+ * shared toolchain, so rustup's own on-demand install would fail inside the build.
+ */
+async function ensureChannel(channel, say, ids) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(path.join(rustupHome(), 'toolchains'), { withFileTypes: true });
+  } catch {}
+  const have = entries.some((e) => e.isDirectory() && e.name.startsWith(`${channel}-`));
+  if (have) return;
+  note(say, `This project asks for the Rust ${channel} toolchain; installing it (once, shared by all websites)…\n`);
+  const r = await run(path.join(cargoBinDir(), 'rustup'), ['toolchain', 'install', channel, '--profile', 'minimal', '--no-self-update'], { cwd: config.paths.homeDir, env: toolEnv(), uid: ids?.uid, gid: ids?.gid, onData: say, quiet: true, timeout: 20 * 60_000 });
+  if (r.code !== 0) throw new Error(`rustup couldn't install the ${channel} toolchain that rust-toolchain.toml asks for (exit code ${r.code})`);
+}
+
 let installing = null;
 
 /**
  * Make sure a Rust website can be built: the system build tools (installed by root
  * with the package manager) and cargo for the site user (rustup, in its home folder).
  * Quick when everything is already there. Two deploys at once share one installation.
- * `ids` is the site user's { uid, gid }.
+ * `ids` is the toolchain owner's { uid, gid } (the shared `autonode` user, never a website's).
+ * `dir`: the website's folder, to install a toolchain its rust-toolchain file pins.
  */
-export function ensureToolchain({ say = () => {}, ids = null } = {}) {
+export function ensureToolchain({ say = () => {}, ids = null, dir = null } = {}) {
   if (config.DEV || process.platform !== 'linux') {
     // Never install anything on a developer's computer.
     return findCargo() ? Promise.resolve() : Promise.reject(new Error(missingCargoMessage()));
@@ -365,5 +438,15 @@ export function ensureToolchain({ say = () => {}, ids = null } = {}) {
       installing = null;
     }
   })();
-  return installing;
+  // A pinned toolchain is per project, so it is checked after the shared installation.
+  const channel = dir && toolchainChannel(dir);
+  if (!channel) return installing;
+  return installing.then(async () => {
+    if (findCargo() !== path.join(cargoBinDir(), 'cargo')) return; // a system cargo without rustup: nothing to pin
+    try {
+      await ensureChannel(channel, say, ids);
+    } catch (err) {
+      throw new Error(`${err.message}. Check that the server is connected to the internet and has free disk space, then press Install & Rebuild again.`);
+    }
+  });
 }

@@ -49,14 +49,14 @@ Your websites, your server: domains, HTTPS, GitHub deploys, files, logs and live
 | **Network** | See your IP, router and DNS. Switch to a fixed (static) IP from the dashboard — NetworkManager and netplan supported. |
 | **Backup & restore** | Export all settings (websites, domains, env vars, certificates, Cloudflare) as one `.json`, or everything including website files as a `.tar.gz`. Import on any machine to restore or migrate — with a preview before anything changes. |
 | **Self-updating** | AutoNode checks its own repository and updates itself (optionally automatically). |
-| **Safe by default** | Password-protected dashboard that only your home network can reach (optional remote access over HTTPS), with optional HTTPS on the same port. Websites run as an unprivileged `autonode` user with systemd hardening. |
+| **Safe by default** | Password-protected dashboard that only your home network can reach (optional remote access over HTTPS), with optional HTTPS on the same port. Every website runs as its own unprivileged Linux user with systemd hardening, so one website can't read, change, signal or connect to another. |
 
 ## 📋 Requirements
 
 - A Linux machine with systemd (Ubuntu, Debian, Raspberry Pi OS, Fedora, Arch…)
 - Node.js 18.17 or newer (the installer adds Node 22 if missing)
 - `git`, `unzip`, `openssl` (installed automatically)
-- For Rust websites: nothing to do. The first deploy installs Rust (rustup, for the `autonode` user) and the build tools it needs
+- For Rust websites: nothing to do. The first deploy installs Rust (rustup, once, shared read-only by all websites) and the build tools it needs
   (a system-wide `cargo` in `/usr/bin` works too)
 - Optional: a domain on [Cloudflare](https://dash.cloudflare.com) — e.g. one bought through Cloudflare Registrar
 
@@ -121,7 +121,7 @@ Most settings live in the dashboard. A few can be set with environment variables
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AUTONODE_CONFIG_DIR` | `/etc/autonode` | Settings, certificates and per-site environment files |
-| `AUTONODE_DATA_DIR` | `/var/lib/autonode` | Website files and the site user's home |
+| `AUTONODE_DATA_DIR` | `/var/lib/autonode` | Website files, their DATA_DIRs and home folders, and the shared Rust toolchain |
 | `AUTONODE_DEV` | — | `1` runs in dev mode (local folders, no systemd, simulated network) |
 | `AUTONODE_REPO` | `https://github.com/Akulav/auto-node.git` | Installer: where to download AutoNode from |
 | `AUTONODE_DIR` | `/opt/autonode` | Installer: where to install AutoNode |
@@ -159,8 +159,9 @@ Everything AutoNode stores lives in two folders:
   backups/          automatic and manual full backups (root only)
   visitors/         visitor stats per site (root only, no IP addresses)
   activity.log      activity log (root only)
+  homes/<name>/     each website's home folder (npm and cargo caches)
   run/              generated start scripts
-  home/             the site user's home: npm cache, and Rust (~/.cargo, ~/.rustup) if installed
+  home/             the shared Rust toolchain (~/.cargo/bin, ~/.rustup), if installed
 /etc/systemd/system/autonode-site-<name>.service   one service per website
 ```
 
@@ -185,10 +186,11 @@ Backups contain private keys and tokens (never the dashboard password or its ses
 AutoNode runs as root, so it is careful about what reaches it:
 
 - The dashboard answers only your home network unless you turn on **Remote Access** (HTTPS only). Sign-ins are rate-limited, sessions are signed cookies that end for good when you sign out, and every change must come from the dashboard page itself (no cross-site requests).
-- Websites run as the unprivileged `autonode` user in locked-down systemd services. Root never follows a symlink a website could plant, and git, unzip and snapshot restores run as the website user.
+- Every website runs as its own Linux user (`autonode-<name>`, no password, no login shell) in a locked-down systemd service. Its folder, its DATA_DIR and its home folder belong to that user and nobody else can open them, so a hacked website can't read, change or signal another website, or read its environment. Root never follows a symlink a website could plant, and git, builds, unzip and snapshot restores run as the website's own user.
+- Websites can't connect to each other's ports: an nftables rule lets only AutoNode and the website itself reach a website's local port. AutoNode installs `nft` once if it's missing; if the system doesn't allow nftables, everything else still works and the log says why.
 - The public proxy believes visitor-address headers only from Cloudflare or a local tunnel, and the deploy webhook needs a signature or secret (wrong guesses get an address paused).
 
-**Known limits:** all websites share the one `autonode` user, so a website you don't trust could read the files of the others; host only code you trust, or one website per server. The full list of protections is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#security-model).
+**Known limits:** websites still share the server: they can see that other websites' processes exist, use localhost services such as a database you run for all of them, and use up memory or CPU (set a memory limit per website). Port separation covers TCP to the websites' own ports, not UDP or other local services. All websites run the same Rust toolchain (read-only to them). The full list of protections is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#security-model).
 
 ## 📚 Documentation
 

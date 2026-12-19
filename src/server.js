@@ -28,6 +28,7 @@ import * as settings from './settings.js';
 import https from 'node:https';
 import net from 'node:net';
 import { runner, runnerKind, restoreChildren, stopAllChildren } from './runner.js';
+import * as firewall from './firewall.js';
 import { HttpError, readJson, readBody, sendJson, normalizeHostname, lanAddress, clientIp } from './util.js';
 
 const PUBLIC = path.join(config.APP_ROOT, 'public');
@@ -519,12 +520,16 @@ export async function serve() {
   certs.reload();
   stats.startSampling();
   await proxy.start(deploy.handleHook);
-  // Every website needs a data folder it can write to (repairs ones left owned by root).
-  for (const s of sites.allSites()) await sites.ensureDataDir(s.name).catch((err) => console.error(`[sites] ${s.name}: could not prepare the data folder: ${err.message}`));
+  // Every website runs as its own Linux user: create missing ones and hand each website its
+  // folders (this also moves websites over from the shared user older versions used).
+  for (const s of sites.allSites()) await sites.prepareSite(s.name).catch((err) => console.error(`[sites] ${s.name}: could not prepare its user and folders: ${err.message}`));
+  sites.dropSharedCaches();
   // Scheduled tasks were removed in 1.12.0: drop their settings and saved output.
   fs.rmSync(path.join(config.paths.dataDir, 'tasks'), { recursive: true, force: true });
   if (sites.allSites().some((s) => s.tasks)) config.update((c) => Object.values(c.sites).forEach((s) => delete s.tasks));
   await restoreChildren(sites.allSites(), sites.detectStartCommand);
+  // Websites can't connect to each other's ports (nftables, best effort; installs nft once if missing).
+  firewall.ensureNft().then(() => sites.syncFirewall());
   deploy.startAutoUpdates();
   cf.startDdns();
   selfupdate.startAutoCheck();

@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import * as config from './config.js';
 import * as certs from './certs.js';
 import { runner } from './runner.js';
-import { siteDir, siteDataDir, siteKind, fixOwnership, allSites, startSite, reservedPorts } from './sites.js';
+import { siteDir, siteDataDir, siteKind, fixOwnership, prepareSite, syncFirewall, allSites, startSite, reservedPorts } from './sites.js';
 import { deploy, normalizeRepo, BRANCH_RE } from './deploy.js';
 import { HttpError, SITE_NAME_RE, HOSTNAME_RE, ENV_KEY_RE, which } from './util.js';
 
@@ -370,21 +370,24 @@ export async function restore(file, { settings = true, startSites = true } = {})
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.cpSync(src, dest, { recursive: true });
       } else fs.mkdirSync(dest, { recursive: true });
-      await fixOwnership(dest);
+      await prepareSite(site.name);
+      await fixOwnership(site.name, dest);
       // The site's DATA_DIR (databases, uploads), when the backup has it.
       const dataSrc = filesDir && path.join(path.dirname(filesDir), path.basename(config.paths.siteDataRoot), site.name);
       if (dataSrc && fs.existsSync(dataSrc)) {
         const dataDest = siteDataDir(site.name);
         fs.rmSync(dataDest, { recursive: true, force: true });
         fs.cpSync(dataSrc, dataDest, { recursive: true });
-        await fixOwnership(dataDest);
+        await fixOwnership(site.name, dataDest);
       }
+      await prepareSite(site.name); // the copies keep the backup's folder modes: private again
 
       config.update((c) => {
         c.sites[site.name] = site;
       });
       report.sites.push(site.name);
     }
+    if (report.sites.length) await syncFirewall();
 
     // 3) Global settings (keep this machine's password and session secret)
     if (settings) {
