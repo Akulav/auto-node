@@ -2,6 +2,17 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.2.1] - 2026-12-21
+
+Documentation and release tooling only: nothing changes on the server.
+
+### Changed
+
+- Releases follow the convention shared by every Akulav web app ([docs/RELEASING.md](docs/RELEASING.md)): pushing `vX.Y.Z` reruns the CI checks, verifies the tag matches the version file, takes the notes from this changelog and publishes GitHub's source archives (.zip, .tar.gz) with `auto-node-X.Y.Z-SHA256SUMS.txt`. `.github/scripts/version.sh` does the version and notes checks, the same file in every repository.
+- CI (`ci.yml`) has the same two jobs everywhere: **Version** (the version file and this changelog agree) and **Checks** (lint, unit tests, ShellCheck on the installer and a dashboard boot in dev mode). The root integration tests need a real Linux server with systemd and nftables, so they run locally before a release instead of on GitHub, where they failed for reasons of the runner.
+- [docs/API.md](docs/API.md) covers every dashboard route: what it does, how and why, including the routes for rescued files, file sizes and `/.autonode/reach` that were missing, and the real limits (two snapshots, two deploys of history, two backups).
+- README in the shared layout (version, last update and build badges, download link, documentation list).
+
 ## [2.2.0] - 2026-12-19
 
 Every website now runs as its own Linux user, so a hacked or misbehaving website can't read, change, signal or connect to another one. Existing websites move over by themselves when AutoNode updates: nothing to do on the server.

@@ -48,7 +48,7 @@ The websites themselves are **separate systemd services**, so they keep serving 
 | `src/features.js` | API routes for the per-website features below (registered into the router in `server.js`) |
 | `src/activity.js` | Activity log (JSONL, rotated at 5 MB, kept 30 days, pruned hourly or up to a chosen date) and plain-language labels for dashboard actions |
 | `src/snapshots.js` | Pre-deploy and manual snapshots (`tar`, no `node_modules` or a Rust site's top-level `target/`); restore runs tar as the site user, keeps locked files |
-| `src/history.js` | Last 3 deploys per site with logs |
+| `src/history.js` | Last 2 deploys per site with logs |
 | `src/health.js` | Health-check loop: probe `127.0.0.1:port/path`, restart after N failures, startup grace and cooldown |
 | `src/traffic.js` | www handling, redirects, maintenance page, password protection (scrypt + cache + lockout) |
 | `src/visitors.js` | Visitor stats: hourly/daily buckets, daily-salted visitor hashes, bot filter |

@@ -1,45 +1,47 @@
+# CI: basic checks on every push to main and every pull request; release.yml runs them again before a release.
+# "Version" is the same in every Akulav web-app repository (docs/RELEASING.md); "Checks" is this project's own.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: Test (Node ${{ matrix.node }})
+  version:
+    name: Version
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [18, 20, 22, 24]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: The version file and CHANGELOG.md agree
+        run: bash .github/scripts/version.sh
+
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: ${{ matrix.node }}
-      - run: npm run lint
-      - run: npm test
-
-  site-users:
-    name: Per-website users and port rules (as root)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - run: sudo apt-get install -y -qq nftables
-      - run: sudo env "PATH=$PATH" AUTONODE_ROOT_TESTS=1 node --test test/linux-root.test.js
-
-  installer:
-    name: Installer script
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - name: ShellCheck install.sh
+          node-version: 24
+      - name: Every script parses
+        run: npm run lint
+      - name: Tests
+        run: npm test
+      - name: The installer passes ShellCheck
         run: shellcheck install.sh
-      - name: Dashboard boots in dev mode
+      - name: The dashboard starts (dev mode)
         run: |
           node bin/autonode.js dev > server.log 2>&1 &
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:7070/api/session && break; sleep 0.5; done

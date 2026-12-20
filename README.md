@@ -6,17 +6,19 @@
 
 **Host Node.js and Rust websites on your own Linux server from a friendly dashboard, made by Akulav**
 
-[![Release](https://img.shields.io/github/v/release/Akulav/auto-node?style=for-the-badge)](https://github.com/Akulav/auto-node/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Akulav/auto-node/total?style=for-the-badge)](https://github.com/Akulav/auto-node/releases)
+[![Version](https://img.shields.io/github/package-json/v/Akulav/auto-node?style=for-the-badge&label=version&color=3a8dff)](CHANGELOG.md)
+[![Commits](https://img.shields.io/github/last-commit/Akulav/auto-node/main?style=for-the-badge&label=updated)](https://github.com/Akulav/auto-node/commits/main)
 [![Build](https://img.shields.io/github/actions/workflow/status/Akulav/auto-node/ci.yml?branch=main&style=for-the-badge&label=build)](https://github.com/Akulav/auto-node/actions/workflows/ci.yml)
 
 ![Platform](https://img.shields.io/badge/platform-linux-5fb3a1?style=flat-square)
 ![Node](https://img.shields.io/badge/node-%E2%89%A5%2018.17-5fb3a1?style=flat-square)
 ![License](https://img.shields.io/badge/license-source--available-5c6270?style=flat-square)
 
-[Features](#-features) · [Getting started](#-getting-started) · [Data and backups](#-data-and-backups) · [Documentation](#-documentation)
+[Features](#-features) · [Getting started](#-getting-started) · [CLI](#%EF%B8%8F-cli) · [Configuration](#%EF%B8%8F-configuration) · [Upgrading](#-upgrading) · [Backups](#-data-and-backups) · [Security](#-security) · [Docs](#-documentation)
 
-**[⬇ Download the latest release](https://github.com/Akulav/auto-node/releases/latest)**
+### [⬇ Download the latest release](https://github.com/Akulav/auto-node/releases/latest)
+
+<sub>Every version is a <a href="https://github.com/Akulav/auto-node/releases">GitHub Release</a> with its source archives (.zip, .tar.gz) and their SHA-256 checksums. Servers update themselves from <code>main</code>.</sub>
 
 </div>
 
@@ -44,7 +46,7 @@ Your websites, your server: domains, HTTPS, GitHub deploys, files, logs and live
 | **Visitor stats** | Visitors, requests, errors, bandwidth and top pages per site, counted by the proxy. No cookies, no tracking scripts, no IP addresses stored; bots counted separately. |
 | **Traffic rules** | `www` ↔ apex handling, custom redirects (`/old` → `/new`, `/blog/*` → `/news/*`), maintenance mode with a "Back soon" page, and password protection for staging or private sites. |
 | **Disk usage** | See how much each site uses (code, packages or Rust build files, git, data, snapshots) and clean or reinstall `node_modules` — or clean and rebuild a Rust site's `target/` — in one click. |
-| **Automatic backups** | Nightly full backups, keeping the last N, optionally copied to another disk or network share. Download or restore any of them from Settings. |
+| **Automatic backups** | Nightly full backups, keeping the last one or two, optionally copied to another disk or network share. Download or restore any of them from Settings. |
 | **Activity log** | Who did what, and when: dashboard changes, deploys, health-check restarts, backups and sign-ins (including failed ones). |
 | **Network** | See your IP, router and DNS. Switch to a fixed (static) IP from the dashboard — NetworkManager and netplan supported. |
 | **Backup & restore** | Export all settings (websites, domains, env vars, certificates, Cloudflare) as one `.json`, or everything including website files as a `.tar.gz`. Import on any machine to restore or migrate — with a preview before anything changes. |
@@ -81,10 +83,12 @@ Want to try the dashboard first, on any OS, without root? Dev mode keeps everyth
 npm run dev     # then open http://localhost:7070
 ```
 
-Run the tests:
+Run the checks (what CI runs):
 
 ```bash
-npm test
+npm run lint    # every .js file parses
+npm test        # the test suite, in temporary folders
+sudo env "PATH=$PATH" AUTONODE_ROOT_TESTS=1 node --test test/linux-root.test.js   # Linux only: per-website users and port rules, as root
 ```
 
 ### Putting a website on your domain
@@ -154,7 +158,7 @@ Everything AutoNode stores lives in two folders:
 /var/lib/autonode/
   sites/<name>/     each website's files
   sitedata/<name>/  each website's DATA_DIR (databases, uploads)
-  snapshots/        rollback copies, newest 5 per site (root only)
+  snapshots/        rollback copies, newest 2 per site (root only)
   history/          deploy history and logs (root only)
   backups/          automatic and manual full backups (root only)
   visitors/         visitor stats per site (root only, no IP addresses)
@@ -195,7 +199,8 @@ AutoNode runs as root, so it is careful about what reaches it:
 ## 📚 Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pieces fit together — services, proxy, deploys, security model
-- [docs/API.md](docs/API.md): the dashboard's HTTP API and the deploy webhook
+- [docs/API.md](docs/API.md): the full HTTP API reference, every route with its input, answer and errors, and what it does, how and why, plus the deploy webhook
+- [docs/RELEASING.md](docs/RELEASING.md): versions, the changelog, and how a tag becomes a GitHub Release with checksums
 - [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md): the full Cloudflare walkthrough, with troubleshooting
 - [CLAUDE.md](CLAUDE.md): notes for AI coding assistants working on this repo
 - [CHANGELOG.md](CHANGELOG.md): release history

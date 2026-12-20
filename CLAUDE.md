@@ -25,7 +25,7 @@ npm run lint    # syntax check of every .js file
 
 ## Release
 
-Bump `version` in `package.json`, add a `CHANGELOG.md` section `## [x.y.z] - date`, push a `vx.y.z` tag. `.github/workflows/release.yml` verifies and publishes the release; servers update from `main` via `git pull --ff-only`.
+The shared convention is in [docs/RELEASING.md](docs/RELEASING.md): bump `version` in `package.json`, turn `## [Unreleased]` into `## [x.y.z] - YYYY-MM-DD` in `CHANGELOG.md`, check with `bash .github/scripts/version.sh`, commit as `vx.y.z: <summary>`, tag `vx.y.z` and push both. `.github/workflows/release.yml` re-runs CI, verifies the tag and publishes the GitHub Release (GitHub's source archives plus `auto-node-x.y.z-SHA256SUMS.txt`); servers update from `main` via `git pull --ff-only`. Keep `docs/API.md` in step with every route you add or change. Before a release also run the root integration test on Linux: `sudo env "PATH=$PATH" AUTONODE_ROOT_TESTS=1 node --test test/linux-root.test.js`.
 
 ## graphify
 
