@@ -34,7 +34,15 @@ async function cf(method, url, body, token = config.get().cloudflare.apiToken) {
   return data;
 }
 
+let ipCache = { at: 0, ip: null };
+/** Ask the internet for this network's address (and remember the answer for the pages). */
 export async function publicIp() {
+  const ip = await lookUpIp();
+  if (ip) ipCache = { at: Date.now(), ip };
+  return ip;
+}
+
+async function lookUpIp() {
   for (const url of ['https://1.1.1.1/cdn-cgi/trace', 'https://cloudflare.com/cdn-cgi/trace']) {
     try {
       const t = await (await fetch(url, { signal: AbortSignal.timeout(8000) })).text();
@@ -59,6 +67,7 @@ export async function connect(token) {
     c.cloudflare.apiToken = token;
     c.cloudflare.lastError = null;
   });
+  zoneCache = { at: 0, zones: null };
   return zones.result.map((z) => z.name);
 }
 
@@ -66,11 +75,13 @@ export function disconnect() {
   config.update((c) => {
     c.cloudflare.apiToken = null;
   });
+  zoneCache = { at: 0, zones: null };
 }
 
-let zoneCache = { at: 0, zones: [] };
+let zoneCache = { at: 0, zones: null };
 export async function zones() {
-  if (Date.now() - zoneCache.at < 60_000) return zoneCache.zones;
+  if (zoneCache.zones && Date.now() - zoneCache.at < 60_000) return zoneCache.zones;
+  const token = config.get().cloudflare.apiToken;
   const r = await cf('GET', '/zones?per_page=50');
   const list = r.result.map((z) => ({ id: z.id, name: z.name, status: z.status, plan: z.plan?.name, nameServers: z.name_servers, ssl: null }));
   // The encryption mode (needs Zone Settings: Read; stays null when the token can't see it).
@@ -81,8 +92,9 @@ export async function zones() {
       } catch {}
     }),
   );
-  zoneCache = { at: Date.now(), zones: list };
-  return zoneCache.zones;
+  // Another account was connected (or this one disconnected) meanwhile: don't remember the old one's domains.
+  if (config.get().cloudflare.apiToken === token) zoneCache = { at: Date.now(), zones: list };
+  return list;
 }
 
 export async function zoneFor(hostname) {
@@ -150,15 +162,27 @@ export async function setStrictSsl(domain) {
   zone.ssl = 'strict';
 }
 
+const reachKey = (hostnames) => [...new Set(hostnames)].slice(0, 3).join(',');
 let reachCache = { at: 0, key: '', value: null };
+let reachRunning = { key: '', promise: null };
 /**
  * Open a few connected domains from the internet (through Cloudflare) and check that
  * this computer answers: proof that port forwarding (or a Tunnel) works.
  */
 export async function checkReach(hostnames) {
-  const hosts = [...new Set(hostnames)].slice(0, 3);
-  const key = hosts.join(',');
+  const key = reachKey(hostnames);
   if (reachCache.key === key && Date.now() - reachCache.at < 60_000) return reachCache.value;
+  // It can take a while when domains time out: visits meanwhile share the check that is running.
+  if (reachRunning.promise && reachRunning.key === key) return reachRunning.promise;
+  const promise = openFromInternet(key).finally(() => {
+    if (reachRunning.promise === promise) reachRunning = { key: '', promise: null };
+  });
+  reachRunning = { key, promise };
+  return promise;
+}
+
+async function openFromInternet(key) {
+  const hosts = key.split(',');
   let value = { ok: false, host: hosts[0], error: null };
   outer: for (const host of hosts) {
     for (const scheme of ['https', 'http']) {
@@ -178,6 +202,26 @@ export async function checkReach(hostnames) {
   }
   reachCache = { at: Date.now(), key, value };
   return value;
+}
+
+/** What the last checks found, without asking the internet, so pages can open at once. */
+export function lastKnown(hostnames) {
+  const out = { publicIp: ipCache.ip || config.get().cloudflare.lastIp || null, reach: null };
+  if (config.get().cloudflare.apiToken && zoneCache.zones) out.zones = zoneCache.zones;
+  if (hostnames.length && reachCache.key === reachKey(hostnames)) out.reach = reachCache.value;
+  return out;
+}
+
+/** The checks that need the internet, side by side. `canReach`: the proxy is listening. */
+export async function check(hostnames, { canReach }) {
+  const out = {};
+  const freshIp = ipCache.ip && Date.now() - ipCache.at < 5 * 60_000;
+  [out.publicIp, out.zones, out.reach] = await Promise.all([
+    freshIp ? ipCache.ip : publicIp(),
+    config.get().cloudflare.apiToken ? zones().catch((err) => void (out.zonesError = err.message)) : undefined,
+    hostnames.length && canReach ? checkReach(hostnames) : null,
+  ]);
+  return out;
 }
 
 /** Create a 15-year Cloudflare Origin Certificate for domain + *.domain and install it. */

@@ -77,14 +77,11 @@ function generalTab(s) {
       clear(updBox);
       if (!r.gitInstall) return updBox.append(notice('warn', "This copy of AutoNode wasn't installed with git, so it can't update itself. Re-run the installer to get the latest version."));
       if (r.upToDate) return updBox.append(notice('good', h('b', {}, 'AutoNode is up to date. '), `Version ${r.version}.`));
-      const more = r.commits.length - 5;
       updBox.append(
         h(
           'div',
           { class: 'card' },
-          h('div', { class: 'row between wrap', style: 'margin-bottom:10px' }, h('div', {}, h('h3', {}, `Version ${r.latestVersion} is available`), h('p', { class: 'small muted' }, `${r.commits.length} change${r.commits.length === 1 ? '' : 's'} since your version.`)), h('button', { class: 'btn primary', onclick: install }, 'Update Now')),
-          h('div', { class: 'list flat' }, r.commits.slice(0, 5).map((c) => h('div', { class: 'item' }, h('code', { class: 'muted' }, c.hash), h('div', { class: 'grow ellipsis' }, c.subject), h('span', { class: 'small muted' }, fmtAgo(c.date))))),
-          more > 0 && h('p', { class: 'small muted', style: 'margin-top:8px' }, `…and ${more} more.`),
+          h('div', { class: 'row between wrap' }, h('div', {}, h('h3', {}, r.latestVersion === r.version ? 'An update is available' : `Version ${r.latestVersion} is available`), h('p', { class: 'small muted' }, `You have version ${r.version}.`)), h('button', { class: 'btn primary', onclick: install }, 'Update Now')),
         ),
       );
     });

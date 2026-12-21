@@ -218,3 +218,44 @@ test('scheduled backups: run, include DATA_DIR, prune and validate settings', { 
   assert.equal(fs.readFileSync(path.join(sites.siteDataDir('shop'), 'app.db'), 'utf8'), 'y'.repeat(3000));
   assert.throws(() => backup.storedFile('../../etc/passwd'), /Invalid backup/);
 });
+
+/* ------------------------------------------------------ cloudflare checks */
+
+test('the Domains page never waits for the internet; the check fills it in', async () => {
+  const cf = await import('../src/cloudflare.js');
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('cdn-cgi/trace')) return new Response('ip=203.0.113.7\n');
+    if (String(url).includes('/settings/ssl')) return Response.json({ success: true, result: { value: 'strict' } });
+    if (String(url).includes('/zones?')) return Response.json({ success: true, result: [{ id: 'z1', name: 'shop.com', status: 'active' }] });
+    throw new Error('timed out');
+  };
+  try {
+    config.update((c) => (c.cloudflare.apiToken = 'test-token'));
+    assert.deepEqual(cf.lastKnown(['shop.com']), { publicIp: null, reach: null });
+    assert.equal(calls.length, 0, 'nothing asked over the internet');
+
+    const [a, b] = await Promise.all([cf.check(['shop.com'], { canReach: true }), cf.checkReach(['shop.com'])]);
+    assert.equal(a.publicIp, '203.0.113.7');
+    assert.equal(a.zones[0].ssl, 'strict');
+    assert.equal(a.reach.ok, false);
+    assert.equal(a.reach, b, 'two visits share one check');
+    assert.equal(calls.filter((u) => u.includes('/.autonode/reach')).length, 2, 'https and http, once each');
+
+    const before = calls.length;
+    const known = cf.lastKnown(['shop.com']);
+    assert.equal(known.publicIp, '203.0.113.7');
+    assert.equal(known.zones[0].name, 'shop.com');
+    assert.equal(known.reach, a.reach);
+    assert.equal(cf.lastKnown(['other.com']).reach, null, 'a result for other domains is not reused');
+    assert.equal(calls.length, before);
+
+    cf.disconnect();
+    assert.equal(cf.lastKnown(['shop.com']).zones, undefined, 'forgotten after disconnecting');
+  } finally {
+    globalThis.fetch = realFetch;
+    config.update((c) => (c.cloudflare.apiToken = null));
+  }
+});

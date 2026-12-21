@@ -345,19 +345,13 @@ on('GET', '/api/certs', async () => certs.list());
 on('POST', '/api/certs', async (req, res, p, body) => certs.add(body.cert, body.key));
 on('DELETE', '/api/certs/:id', async (req, res, p) => (certs.remove(p.id), { ok: true }));
 
+const connectedHosts = () => sites.allSites().flatMap((x) => x.hostnames);
+// Answers at once from what is already known; /check asks the internet and can take many seconds.
 on('GET', '/api/cloudflare', async () => {
-  const s = await cloudflareSummary();
-  const out = { ...s, publicIp: await cf.publicIp(), lanIp: lanAddress(), proxy: proxy.status };
-  const hosts = sites.allSites().flatMap((x) => x.hostnames);
-  out.connectedHosts = hosts;
-  const [zones, reach] = await Promise.all([
-    s.connected ? cf.zones().catch((err) => void (out.zonesError = err.message)) : undefined,
-    hosts.length && (proxy.status.http || proxy.status.https) ? cf.checkReach(hosts) : null,
-  ]);
-  if (zones) out.zones = zones;
-  out.reach = reach;
-  return out;
+  const hosts = connectedHosts();
+  return { ...(await cloudflareSummary()), lanIp: lanAddress(), proxy: proxy.status, connectedHosts: hosts, ...cf.lastKnown(hosts) };
 });
+on('GET', '/api/cloudflare/check', async () => cf.check(connectedHosts(), { canReach: !!(proxy.status.http || proxy.status.https) }));
 on('POST', '/api/cloudflare/connect', async (req, res, p, body) => {
   const zones = await cf.connect(body.token);
   cf.syncAll({ force: true }).catch(() => {});

@@ -1202,8 +1202,15 @@ async function siteDomains(site) {
       else toast(`${r.hostname} added ✓`);
     });
   };
-  const zones = cf.zones || [];
-  const suggestions = zones.flatMap((z) => [z.name, `www.${z.name}`, `${site.name}.${z.name}`]).filter((s) => !site.hostnames.includes(s)).slice(0, 6);
+  const suggestBox = h('div', {});
+  const suggest = () => {
+    const names = (cf.zones || []).flatMap((z) => [z.name, `www.${z.name}`, `${site.name}.${z.name}`]).filter((s) => !site.hostnames.includes(s)).slice(0, 6);
+    clear(suggestBox);
+    if (names.length) suggestBox.append(h('div', { class: 'row wrap', style: 'margin-top:12px;gap:6px' }, h('span', { class: 'small muted' }, 'Suggestions:'), names.map((s) => h('button', { class: 'btn sm', type: 'button', onclick: () => (input.value = s) }, s))));
+  };
+  suggest();
+  // Only the suggestions and the address in the DNS help need the internet: the page doesn't wait for them.
+  if (cf.connected ? !cf.zones : !cf.publicIp) api('GET', '/api/cloudflare/check').then((r) => (Object.assign(cf, r), suggest())).catch(() => {});
   const dnsByHand = () =>
     guideSheet(
       'Setting up DNS by hand',
@@ -1226,7 +1233,7 @@ async function siteDomains(site) {
       'div',
       {},
       h('form', { class: 'input-row', style: 'margin-top:12px', onsubmit: add }, input, h('button', { class: 'btn primary' }, 'Add')),
-      suggestions.length > 0 && h('div', { class: 'row wrap', style: 'margin-top:12px;gap:6px' }, h('span', { class: 'small muted' }, 'Suggestions:'), suggestions.map((s) => h('button', { class: 'btn sm', type: 'button', onclick: () => (input.value = s) }, s))),
+      suggestBox,
       !cf.connected &&
         h(
           'p',
@@ -1523,8 +1530,24 @@ const guideSheet = (title, ...body) => sheet((close) => h('div', { class: 'guide
 
 async function domainsView() {
   const [cf, certs, net] = await Promise.all([api('GET', '/api/cloudflare'), api('GET', '/api/certs'), api('GET', '/api/network').catch(() => null)]);
+  // Draw what is already known, then fill in what has to be asked over the internet.
+  const page = domainsPage(cf, certs, net, true);
+  api('GET', '/api/cloudflare/check')
+    .catch((err) => ({ zonesError: err.message }))
+    .then((fresh) => {
+      if (!page.isConnected) return; // went to another page meanwhile
+      const filled = domainsPage(Object.assign(cf, fresh), certs, net, false);
+      filled.style.animation = 'none'; // same page, more facts: don't fade in again
+      page.replaceWith(filled);
+    });
+  return page;
+}
+
+/** `checking`: the internet checks are still running, so what's missing isn't known yet. */
+function domainsPage(cf, certs, net, checking) {
   const lanFixed = net?.mode === 'static';
   const zones = cf.zones || [];
+  const zonesPending = checking && cf.connected && !cf.zones;
   const zoneHasCert = (z) => certs.some((c) => c.names.includes(z.name) || c.names.includes(`*.${z.name}`));
   const routerUrl = cf.lanIp ? `http://${cf.lanIp.replace(/\.\d+$/, '.1')}` : null;
   const portsOk = cf.proxy?.http && cf.proxy?.https;
@@ -1668,7 +1691,7 @@ async function domainsView() {
               ),
             ),
           )
-        : h('p', { class: 'small muted', style: 'margin-top:8px' }, 'Connect Cloudflare and AutoNode can create it for you, or paste one by hand.'),
+        : h('p', { class: 'small muted', style: 'margin-top:8px' }, cf.connected && checking ? 'Still loading your domains from Cloudflare. Open this again in a moment, or paste a certificate by hand.' : 'Connect Cloudflare and AutoNode can create it for you, or paste one by hand.'),
       h('button', { class: 'btn', style: 'margin-top:14px', onclick: certSheet }, icon('lock'), 'Paste a Certificate by Hand'),
     );
 
@@ -1695,7 +1718,7 @@ async function domainsView() {
         h(
           'div',
           { class: 'list flat scroll-y short' },
-          zones.length ? zones.map((z) => h('div', { class: 'item' }, h('div', { class: 'app-icon', style: { background: 'linear-gradient(135deg,#ff9f0a,#ff6a00)' } }, icon('cloud')), h('div', { class: 'grow' }, h('div', { class: 'label' }, z.name), h('div', { class: 'small muted' }, `${z.plan || ''} · ${z.status}`)), h('span', { class: `pill ${z.status === 'active' ? 'good' : 'warn'}` }, z.status === 'active' ? 'Active' : 'Pending'))) : h('div', { class: 'item small muted' }, 'No domains in this Cloudflare account yet.'),
+          zones.length ? zones.map((z) => h('div', { class: 'item' }, h('div', { class: 'app-icon', style: { background: 'linear-gradient(135deg,#ff9f0a,#ff6a00)' } }, icon('cloud')), h('div', { class: 'grow' }, h('div', { class: 'label' }, z.name), h('div', { class: 'small muted' }, `${z.plan || ''} · ${z.status}`)), h('span', { class: `pill ${z.status === 'active' ? 'good' : 'warn'}` }, z.status === 'active' ? 'Active' : 'Pending'))) : h('div', { class: 'item small muted' }, checking ? 'Checking…' : cf.zonesError ? "Couldn't load your domains." : 'No domains in this Cloudflare account yet.'),
         ),
         cf.zonesError && notice('bad', cf.zonesError),
         h(
@@ -1703,7 +1726,7 @@ async function domainsView() {
           { class: 'row', style: 'margin-top:10px' },
           h('div', { class: 'grow' }, h('div', { class: 'label' }, 'Keep DNS updated automatically'), h('div', { class: 'small muted' }, `Every 5 minutes · last ${fmtAgo(cf.lastSync)}${cf.lastIp ? ` → ${cf.lastIp}` : ''}`)),
           h('button', { class: 'btn sm', onclick: async (e) => busy(e.currentTarget, async () => (await api('POST', '/api/cloudflare/sync'), toast('DNS updated ✓'), render())) }, 'Update Now'),
-          toggle(cf.ddns, async (v) => (await api('PATCH', '/api/cloudflare', { ddns: v }), toast(v ? 'Automatic DNS on' : 'Automatic DNS off')), 'Automatic DNS'),
+          toggle(cf.ddns, async (v) => (await api('PATCH', '/api/cloudflare', { ddns: v }), (cf.ddns = v), toast(v ? 'Automatic DNS on' : 'Automatic DNS off')), 'Automatic DNS'),
         ),
         cf.lastError && h('div', { style: 'margin-top:10px' }, notice('bad', h('b', {}, 'Last DNS update had problems: '), cf.lastError)),
       )
@@ -1736,7 +1759,7 @@ async function domainsView() {
     h(
       'div',
       { class: 'card status-strip' },
-      statusCell('Your internet address', cf.publicIp || 'Unknown', 'Where visitors reach you'),
+      statusCell('Your internet address', cf.publicIp || (checking ? 'Checking…' : 'Unknown'), 'Where visitors reach you'),
       statusCell(
         'This computer at home',
         h('span', { class: 'row', style: 'gap:8px' }, h('span', {}, cf.lanIp || 'Unknown'), lanFixed && h('span', { class: 'pill good' }, 'Fixed')),
@@ -1754,11 +1777,11 @@ async function domainsView() {
         h(
           'div',
           { class: 'list' },
-          step(1, zones.length > 0, 'Have your domain on Cloudflare', 'Bought on Cloudflare? Nothing to do.', how(registrarHelp)),
+          step(1, zones.length > 0, 'Have your domain on Cloudflare', zonesPending ? 'Checking…' : 'Bought on Cloudflare? Nothing to do.', how(registrarHelp)),
           step(2, cf.connected, 'Connect your Cloudflare account', cf.connected ? 'Connected — DNS is managed for you.' : 'Lets AutoNode manage DNS and HTTPS.', cf.connected ? null : how(connectSheet, 'Connect…')),
-          step(3, !!cf.reach?.ok, 'Let visitors reach this computer', cf.reach?.ok ? `Checked — ${cf.reach.host} opens from the internet.` : cf.reach?.error || (hosts.length ? 'Port forwarding or a Cloudflare Tunnel.' : 'Port forwarding or a Cloudflare Tunnel. Checked automatically once a website has a domain.'), how(reachHelp)),
+          step(3, !!cf.reach?.ok, 'Let visitors reach this computer', cf.reach?.ok ? `Checked — ${cf.reach.host} opens from the internet.` : checking && hosts.length && (cf.proxy?.http || cf.proxy?.https) ? 'Checking from the internet…' : cf.reach?.error || (hosts.length ? 'Port forwarding or a Cloudflare Tunnel.' : 'Port forwarding or a Cloudflare Tunnel. Checked automatically once a website has a domain.'), how(reachHelp)),
           step(4, certs.length > 0, 'Turn on HTTPS (the padlock)', 'A free 15-year Origin Certificate.', how(httpsSheet, certs.length ? 'Manage' : 'Set Up…')),
-          step(5, strictDone, 'Set encryption to Full (strict)', strictDone ? 'Done in Cloudflare.' : strictUnknown ? "Couldn't read this setting with your token — check it in Cloudflare." : strictZones.length ? `Not yet for ${strictZones.filter((z) => z.ssl !== 'strict').map((z) => z.name).join(', ')}.` : 'One setting in Cloudflare.', strictDone ? null : how(strictSheet)),
+          step(5, strictDone, 'Set encryption to Full (strict)', strictDone ? 'Done in Cloudflare.' : zonesPending ? 'Checking…' : strictUnknown ? "Couldn't read this setting with your token — check it in Cloudflare." : strictZones.length ? `Not yet for ${strictZones.filter((z) => z.ssl !== 'strict').map((z) => z.name).join(', ')}.` : 'One setting in Cloudflare.', strictDone ? null : how(strictSheet)),
           step(6, hosts.length > 0, 'Connect a domain to a website', hosts.length ? `${hosts.slice(0, 2).join(', ')}${hosts.length > 2 ? ` and ${hosts.length - 2} more` : ''}.` : 'Website → Domains & Access.', h('a', { class: 'btn sm', href: '#/sites' }, 'Websites')),
         ),
       ),

@@ -2,6 +2,17 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.2.2] - 2026-12-22
+
+### Changed
+
+- An available update shows only its version and the **Update Now** button, no longer the list of commits.
+
+### Fixed
+
+- **Domains** and a website's **Domains & Access** open at once. They used to wait for checks over the internet (public address, Cloudflare, whether your domains open), which could take many seconds. Those now fill in when they arrive, and the last results are shown meanwhile.
+- Connecting another Cloudflare account no longer shows the previous account's domains for up to a minute.
+
 ## [2.2.1] - 2026-12-21
 
 Documentation and release tooling only: nothing changes on the server.

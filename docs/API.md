@@ -210,7 +210,8 @@ Cloudflare integration (`src/cloudflare.js`) and the certificates the proxy serv
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
-| GET | `/api/cloudflare` | | `{ connected, ddns, lastIp, lastSync, lastError, publicIp, lanIp, proxy, connectedHosts, zones?, zonesError?, reach }` |
+| GET | `/api/cloudflare` | | `{ connected, ddns, lastIp, lastSync, lastError, publicIp, lanIp, proxy, connectedHosts, zones?, reach }` |
+| GET | `/api/cloudflare/check` | | `{ publicIp, zones?, zonesError?, reach }` |
 | POST | `/api/cloudflare/connect` | `{ token }` | `{ ok, zones }` |
 | DELETE | `/api/cloudflare` | | `{ ok }` |
 | PATCH | `/api/cloudflare` | `{ ddns }` | `{ ok }` |
@@ -222,6 +223,7 @@ Cloudflare integration (`src/cloudflare.js`) and the certificates the proxy serv
 | DELETE | `/api/certs/:id` | | `{ ok }` |
 
 - **Connecting** verifies an API token (`/user/tokens/verify`) and lists its zones; it needs *Zone → DNS → Edit* (and *SSL and Certificates → Edit* for origin certificates and strict mode). The token is stored root-only. After connecting, every website domain is pointed at the current public IP. See [CLOUDFLARE.md](CLOUDFLARE.md).
+- **Status and check**: `GET /api/cloudflare` never touches the internet, so pages open at once; its `publicIp`, `zones` and `reach` are what the last check found (`null` or absent before the first one). `GET /api/cloudflare/check` asks the internet and can take many seconds when domains time out. It keeps `zones` and `reach` for a minute and `publicIp` for five.
 - **Dynamic DNS** (`ddns`): a loop checks the public IP and updates every A record when it changes, so a home connection with a changing address keeps working. `sync` does it now.
 - **`reach`**: for each domain, AutoNode fetches `http(s)://<domain>/.autonode/reach` and compares the answer with a random token only this daemon knows. Why: it proves the internet really reaches *this* machine (port forwarding, Cloudflare proxy), not just that DNS resolves.
 - **Origin certificate** creates a 15-year Cloudflare Origin CA certificate for the domain and its wildcard, with a key made locally, and installs it. **Strict** sets the zone's SSL mode to *Full (strict)*, so Cloudflare checks that certificate.
