@@ -563,12 +563,14 @@ export function deploy(name, { reason = 'manual', pull = true, resolve = null, r
       if (build) {
         step('build');
         say(`\n[${stamp()}] ${cargoBuild ? 'Building with cargo (the first build can take several minutes)…' : 'Building…'}\n`);
+        if (cargoBuild) await rust.forgetOwnCode(siteDir(name));
         await runInSite(name, build, say);
-        // Keep only the finished program, not the gigabytes cargo leaves behind. Skipped when the
-        // start command runs cargo itself (it would rebuild from scratch on every start).
+        // Keep the compiled libraries for the next build, unless they take too much room. Skipped when
+        // the start command runs cargo itself (it would rebuild from scratch on every start).
         if (cargoBuild && !rust.usesCargo(site.startCommand)) {
           try {
-            const freed = await rust.trimTarget(siteDir(name));
+            const { freed, kept } = await rust.tidyTarget(siteDir(name));
+            if (kept) say(`[${stamp()}] Kept ${mb(kept)} of compiled libraries, so the next build is faster.\n`);
             if (freed) say(`[${stamp()}] Removed ${mb(freed)} of build leftovers; kept the program.\n`);
           } catch (err) {
             say(`[${stamp()}] Could not remove the build leftovers (${err.message}). The website is not affected.\n`);

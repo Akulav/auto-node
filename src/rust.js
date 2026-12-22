@@ -154,7 +154,7 @@ function keepInRelease(name, st, bin) {
  * the finished programs at the top of target/release, so the website can still restart.
  * Gone: deps/, build/, incremental/, .fingerprint/, examples/, debug builds and the rest.
  * The programs at the top of target/release are hard links, so they survive deps/ going away.
- * The next build starts from scratch. Never follows links: a target/ that is a link is left alone.
+ * The next build starts from scratch: only done when tidyTarget() can't keep the libraries. Never follows links: a target/ that is a link is left alone.
  * Returns the bytes freed.
  */
 export async function trimTarget(dir) {
@@ -185,6 +185,75 @@ export async function trimTarget(dir) {
   }
   for (const p of dropInRelease) await drop(p);
   return freed;
+}
+
+/** The most a site's target/ may hold between builds; old library versions pile up in it. */
+const KEEP_MOST = 5e9;
+/** With less free disk space than this, nothing is kept. */
+const KEEP_FREE = 10e9;
+
+function freeSpace(dir) {
+  try {
+    const s = fs.statfsSync(dir);
+    return s.bavail * s.bsize;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * After a successful `cargo build --release`: the compiled libraries stay in target/, so the next
+ * build compiles only the website's own code. When they take too much room, or the disk is getting
+ * full, only the finished programs stay (trimTarget). Returns { freed, kept } in bytes.
+ */
+export async function tidyTarget(dir, { most = KEEP_MOST, free = freeSpace(dir) } = {}) {
+  const target = path.join(dir, 'target');
+  if (!isRealDir(target)) return { freed: 0, kept: 0 };
+  const size = await treeSize(target, new Set());
+  if (size > most || free < KEEP_FREE) return { freed: await trimTarget(dir), kept: 0 };
+  return { freed: 0, kept: size };
+}
+
+/** The packages in Cargo.lock that are the website's own code (no `source`: not downloaded), or [] when unknown. */
+export function ownPackages(dir) {
+  let text;
+  try {
+    const file = path.join(dir, 'Cargo.lock');
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > 16 * 1024 * 1024) return [];
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const own = [];
+  for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
+    const name = /^name = "([A-Za-z0-9_][A-Za-z0-9_-]*)"\s*$/m.exec(block)?.[1];
+    if (name && !/^source = /m.test(block)) own.push(name);
+  }
+  return own;
+}
+
+/**
+ * Before a build: make cargo compile the website's own code again, keeping the libraries. Cargo
+ * notices changes by file dates, and an unzipped or moved file can be older than the last build,
+ * so it could keep running the old code. Without a usable Cargo.lock everything is built again.
+ */
+export async function forgetOwnCode(dir) {
+  const release = path.join(dir, 'target', 'release');
+  if (!isRealDir(path.join(dir, 'target')) || !isRealDir(release)) return;
+  const own = new Set(ownPackages(dir));
+  if (!own.size) {
+    await trimTarget(dir);
+    return;
+  }
+  const drop = async (folder, isOwn) => {
+    const at = path.join(release, folder);
+    if (!isRealDir(at)) return;
+    for (const name of await fs.promises.readdir(at)) if (isOwn(name)) await fs.promises.rm(path.join(at, name), { recursive: true, force: true });
+  };
+  // Newer cargo has a folder per package in build/; older ones "<package>-<hash>" in .fingerprint/.
+  await drop('build', (name) => own.has(name));
+  await drop('.fingerprint', (name) => own.has(name.replace(/-[0-9a-f]{16}$/, '')));
 }
 
 const isExec = (p) => {

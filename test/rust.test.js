@@ -241,6 +241,40 @@ test('after a build only the finished program stays in target/', async () => {
   assert.equal(await rust.trimTarget(dir), 0, 'nothing more to remove');
 });
 
+test('compiled libraries stay for the next build, within limits; the own code is always compiled again', async () => {
+  const lock = '[[package]]\nname = "p"\nversion = "0.1.0"\n\n[[package]]\nname = "p-util"\nversion = "0.1.0"\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n';
+  const site = await siteWith({ 'Cargo.toml': '[package]\nname = "p"\n', 'Cargo.lock': lock });
+  const dir = sites.siteDir(site.name);
+  const at = (rel) => path.join(dir, 'target', 'release', rel);
+  const fill = () => {
+    for (const rel of ['p', 'build/p/01/out/p', 'build/p-util/02/out/u', 'build/serde/03/out/s', '.fingerprint/p-0123456789abcdef/dep', '.fingerprint/serde-0123456789abcdef/dep', 'deps/libserde.rlib']) {
+      fs.mkdirSync(path.dirname(at(rel)), { recursive: true });
+      fs.writeFileSync(at(rel), 'x'.repeat(10), { mode: 0o755 });
+    }
+  };
+  fill();
+  assert.deepEqual(rust.ownPackages(dir), ['p', 'p-util']);
+  assert.deepEqual(await rust.tidyTarget(dir, { most: 1000, free: 1e12 }), { freed: 0, kept: 70 });
+  assert.ok(fs.existsSync(at('build/serde/03/out/s')));
+
+  await rust.forgetOwnCode(dir);
+  assert.deepEqual(fs.readdirSync(at('build')), ['serde'], 'only the libraries stay');
+  assert.deepEqual(fs.readdirSync(at('.fingerprint')), ['serde-0123456789abcdef']);
+  assert.ok(fs.existsSync(at('p')), 'the program stays, so the website can restart');
+
+  for (const limits of [{ most: 20, free: 1e12 }, { most: 1000, free: 1e9 }]) {
+    fill();
+    const r = await rust.tidyTarget(dir, limits);
+    assert.ok(r.freed > 0 && r.kept === 0);
+    assert.ok(!fs.existsSync(at('build')) && fs.existsSync(at('p')), 'too big, or the disk nearly full: only the program stays');
+  }
+
+  fill();
+  fs.rmSync(path.join(dir, 'Cargo.lock'));
+  await rust.forgetOwnCode(dir);
+  assert.ok(!fs.existsSync(at('build')) && fs.existsSync(at('p')), 'no Cargo.lock: everything is built again');
+});
+
 test('trimming never follows a target/ that is a link', async (t) => {
   if (process.platform === 'win32') return t.skip('needs symlinks');
   const site = await siteWith({ 'Cargo.toml': '[package]\nname = "p"\n' });

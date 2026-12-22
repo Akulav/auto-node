@@ -1305,13 +1305,12 @@ async function siteGithub(site) {
   }
 
   const deployBox = h('div');
-  const updatesBox = h('div');
   if (g.job?.running) watchDeploy(site.name, deployBox, () => render());
   const repoShort = g.repo.replace(/^https:\/\/github.com\//, '').replace(/\.git$/, '');
   const ld = g.lastDeploy;
   const hasDomain = site.hostnames.length > 0;
 
-  // One button deploys; what's new on GitHub is looked up on its own when the tab opens.
+  // One button deploys; how many changes GitHub has is looked up on its own when the tab opens.
   const checkLine = h('span', {}, `checked ${fmtAgo(g.lastCheck)}`);
   const deployLabel = h('span', {}, g.behind > 0 ? `Update Now (${g.behind})` : 'Deploy Now');
   const check = async () => {
@@ -1319,22 +1318,11 @@ async function siteGithub(site) {
     if (!r) return;
     clear(checkLine).append(r.upToDate ? `up to date${r.current ? ` (${r.current.hash})` : ''}` : `checked ${fmtAgo(r.checkedAt)}`);
     clear(deployLabel).append(r.upToDate ? 'Deploy Again' : `Update Now (${r.behind}${r.behind >= 20 ? '+' : ''})`);
-    clear(updatesBox);
-    if (!r.upToDate)
-      updatesBox.append(
-        h(
-          'div',
-          { class: 'card' },
-          h('h3', { style: 'margin-bottom:10px' }, `${r.behind}${r.behind >= 20 ? '+' : ''} new change${r.behind === 1 ? '' : 's'} on GitHub`),
-          h('div', { class: 'list', style: 'box-shadow:none' }, r.commits.map((c) => h('div', { class: 'item' }, h('code', { class: 'muted' }, c.hash), h('div', { class: 'grow ellipsis' }, c.subject), h('span', { class: 'small muted' }, `${c.author} · ${fmtAgo(c.date)}`)))),
-        ),
-      );
   };
   if (!g.job?.running && !g.blocked) setTimeout(check, 0);
   const deployNow = async (e, resolve) =>
     busy(e.currentTarget, async () => {
       await api('POST', `/api/sites/${site.name}/deploy`, resolve ? { resolve } : {});
-      clear(updatesBox);
       clear(blockedBox);
       watchDeploy(site.name, deployBox, () => render());
     });
@@ -1483,7 +1471,6 @@ async function siteGithub(site) {
       ld && !g.blocked && h('div', { style: 'margin-top:14px' }, lastDeployNotice(site, ld)),
     ),
     blockedBox,
-    updatesBox,
     deployBox,
   ];
   const lockCard = h(
@@ -2180,12 +2167,12 @@ async function restoreSnap(site, id, btn) {
   });
 }
 
-/** The repository card's last-deploy line; that deploy's full log can be copied (it is never shown as a console). */
+/** The repository card's last-deploy line: one small line, or a notice when it failed. That deploy's full log can be copied (it is never shown as a console). */
 function lastDeployNotice(site, ld) {
-  const n = ld.ok ? notice('good', h('b', {}, 'Last deploy succeeded '), fmtAgo(ld.at), ld.commit ? ` · ${ld.commit.hash} “${ld.commit.subject}”` : '') : notice('bad', h('b', {}, 'Last deploy failed '), fmtAgo(ld.at), ' — ', ld.error || '');
+  const n = ld.ok ? h('div', { class: 'last-deploy small muted' }, icon('check'), `Deployed ${fmtAgo(ld.at)}`) : notice('bad', h('b', {}, 'Last deploy failed '), fmtAgo(ld.at), ' — ', ld.error || '');
   if (!ld.id) return n;
-  n.classList.add('has-action');
-  const btn = h('button', { class: 'btn sm', title: 'Copies everything this deploy printed, to paste where you need it.', onclick: () => busy(btn, async () => copy((await api('GET', `/api/sites/${site.name}/history/${ld.id}/log`)).log || 'No output.', 'Deploy details copied')) }, icon('copy'), 'Copy Details');
+  if (!ld.ok) n.classList.add('has-action');
+  const btn = h('button', { class: ld.ok ? 'btn icon ghost' : 'btn sm', 'aria-label': 'Copy deploy details', title: 'Copies everything this deploy printed, to paste where you need it.', onclick: () => busy(btn, async () => copy((await api('GET', `/api/sites/${site.name}/history/${ld.id}/log`)).log || 'No output.', 'Deploy details copied')) }, icon('copy'), !ld.ok && 'Copy Details');
   n.append(btn);
   return n;
 }

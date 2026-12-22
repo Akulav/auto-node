@@ -2,6 +2,13 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.2.3] - 2026-12-22
+
+### Changed
+
+- **Rust websites build much faster after the first time.** The compiled libraries stay on the server between deploys (often 1–2 GB per website), so an update compiles only the website's own code. They are removed when they pass 5 GB or the disk has less than 10 GB free. **Clean & Rebuild** still starts from scratch.
+- A website's last deploy is one small line. Its commit message and the list of new changes on GitHub are no longer shown; **Update Now** still says how many there are. A failed deploy keeps its full message.
+
 ## [2.2.2] - 2026-12-22
 
 ### Changed
