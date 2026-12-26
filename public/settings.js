@@ -201,6 +201,11 @@ async function backupsTab() {
       following = true;
       const bar = progressBar();
       append(clear(progressBox), [h('div', { class: 'card pbar-card' }, bar.el)]);
+      const cancelBtn = h('button', { class: 'btn sm ghost', onclick: async () => {
+        if (!(await confirmSheet({ title: 'Cancel this backup?', text: 'It stops now and its unfinished file is removed. Your other backups stay.', ok: 'Cancel Backup', cancel: 'Keep Going', danger: true }))) return;
+        await busy(cancelBtn, () => api('POST', '/api/backups/cancel'));
+      } }, 'Cancel');
+      bar.actions.append(cancelBtn);
       nowBtn.disabled = true;
       nowBtn.textContent = 'Backup running…';
       const born = Date.now();
@@ -229,7 +234,12 @@ async function backupsTab() {
         nowBtn.textContent = 'Back Up Now';
         paintSaved(r.settings, r.backups);
         if (!p || p.id !== id) return void (progressBox.hidden = true); // AutoNode restarted meanwhile
-        bar.actions.append(h('button', { class: 'btn sm ghost', onclick: () => (progressBox.hidden = true) }, 'Hide'));
+        if (p.cancelled) {
+          progressBox.hidden = true;
+          if (progressBox.isConnected) toast('Backup cancelled');
+          return;
+        }
+        clear(bar.actions).append(h('button', { class: 'btn sm ghost', onclick: () => (progressBox.hidden = true) }, 'Hide'));
         if (progressBox.isConnected) toast(p.ok ? 'Backup finished ✓' : `Backup failed: ${p.error}`, p.ok ? '' : 'bad');
       };
       tick();

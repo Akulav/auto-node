@@ -216,6 +216,7 @@ const LABELS = {
   'POST /api/backup/restore': () => ['Restored a backup'],
   'PATCH /api/backups': () => ['Changed backup schedule'],
   'POST /api/backups/run': () => ['Started a backup'],
+  'POST /api/backups/cancel': () => ['Cancelled a backup'],
   'DELETE /api/backups/:file': (p) => ['Deleted a backup', p.file],
   'POST /api/update': () => ['Updated AutoNode'],
   'POST /api/dashboard-cert/regenerate': () => ['Made a new dashboard certificate'],

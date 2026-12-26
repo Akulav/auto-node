@@ -198,6 +198,7 @@ export function register(on, { q }) {
     backup.runNow({ kind: 'manual' }).catch(() => {}); // the result is shown on the Backups tab and in Activity
     return { started: true, id: backup.progress().id };
   });
+  on('POST', '/api/backups/cancel', async () => (await backup.cancel(), { ok: true }));
   on('GET', '/api/backups/:file', async (req, res, p) => {
     const file = backup.storedFile(p.file);
     const size = fs.statSync(file).size;

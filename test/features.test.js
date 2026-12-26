@@ -243,6 +243,21 @@ test('scheduled backups: run, include DATA_DIR, prune and validate settings', { 
   assert.equal(fs.readFileSync(path.join(sites.siteDataDir('shop'), 'app.db'), 'utf8'), 'y'.repeat(3000));
   assert.throws(() => backup.storedFile('../../etc/passwd'), /Invalid backup/);
 
+  // Cancelled: nothing of it stays, finished backups do, and it doesn't count as a failure.
+  await assert.rejects(backup.cancel(), /No backup is running/);
+  for (const step of ['measure', 'pack']) {
+    const stopped = assert.rejects(backup.runNow({ kind: 'scheduled' }), /was cancelled/);
+    while (backup.progress().steps.find((s) => s.state === 'active')?.id !== step) await new Promise((r) => setImmediate(r));
+    await backup.cancel();
+    await stopped;
+    assert.equal(backup.isBackupRunning(), false);
+    assert.equal(backup.progress().cancelled, true);
+    assert.deepEqual(fs.readdirSync(config.paths.backupsDir), [b.name]);
+    assert.deepEqual(fs.readdirSync(extra), [b.name]);
+    assert.equal(backup.scheduleSettings().lastOk, true);
+    assert.equal(config.get().backups.current, null);
+  }
+
   // How many to keep is a setting, within limits.
   assert.throws(() => backup.setSchedule({ keep: 0 }), /between 1 and 30/);
   assert.throws(() => backup.setSchedule({ keep: 31 }), /between 1 and 30/);

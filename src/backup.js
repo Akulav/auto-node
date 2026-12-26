@@ -101,10 +101,11 @@ export async function* gzipParallel(source) {
 }
 
 /** About how many bytes tar will write for the website files (same exclusions as streamFullExport). */
-export async function measureExport() {
+export async function measureExport({ signal } = {}) {
   const rustTargets = new Set(allSites().filter((s) => siteKind(s) === 'rust').map((s) => path.join(siteDir(s.name), 'target')));
   let total = 0;
   const walk = async (dir) => {
+    signal?.throwIfAborted();
     const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
     const files = [];
     for (const e of entries) {
@@ -127,7 +128,7 @@ export async function measureExport() {
  * Stream a .tar.gz containing the manifest and all website files. Compressed here rather than by tar,
  * so `onBytes` can follow how much of the files has been read.
  */
-export async function streamFullExport(out, { onBytes = () => {} } = {}) {
+export async function streamFullExport(out, { onBytes = () => {}, signal } = {}) {
   if (!which('tar')) throw new HttpError(500, 'The "tar" program is missing.');
   const tmp = fs.mkdtempSync(path.join(config.paths.tmpDir, 'export-'));
   fs.writeFileSync(path.join(tmp, JSON_NAME), JSON.stringify(buildManifest(), null, 2), { mode: 0o600 });
@@ -142,10 +143,11 @@ export async function streamFullExport(out, { onBytes = () => {} } = {}) {
   let err = '';
   child.stderr.on('data', (d) => (err += d));
   try {
-    await pipeline(child.stdout, counter(onBytes), gzipParallel, out);
+    await pipeline(child.stdout, counter(onBytes), gzipParallel, out, { signal });
     const code = await new Promise((r) => (child.exitCode != null ? r(child.exitCode) : child.on('close', r)));
     if (code > 1) throw new Error(err.trim() || `tar exited with ${code}`);
   } finally {
+    if (child.exitCode == null) child.kill(); // cancelled, or the other end went away
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
@@ -311,6 +313,7 @@ export function setSchedule(patch = {}) {
 }
 
 let running = null;
+let stopper = null; // aborts the running backup
 
 // The backup being made, or the last one since AutoNode started: what the progress bar shows.
 let job = null;
@@ -363,12 +366,13 @@ export async function checkSpace(total, copyTo, statfs = fs.promises.statfs) {
 /** Same shape as a deploy's progress, plus the bytes `done` of `total` in the active step. */
 export function progress() {
   if (!job) return null;
-  const { id, running: on, ok, error, done, total } = job;
+  const { id, running: on, ok, error, cancelled, done, total } = job;
   return {
     id,
     running: on,
     ok,
     error,
+    cancelled,
     done,
     total,
     stepMs: Date.now() - job.stepAt,
@@ -388,24 +392,29 @@ export function progress() {
 export function runNow({ kind = 'manual' } = {}) {
   if (running) return running;
   const copyTo = config.get().backups.copyTo;
-  job = { id: `${Date.now().toString(36)}b`, running: true, ok: null, error: null, steps: ['measure', 'pack', ...(copyTo ? ['copy'] : [])].map((id) => ({ id, state: 'todo' })) };
+  job = { id: `${Date.now().toString(36)}b`, running: true, ok: null, error: null, cancelled: false, steps: ['measure', 'pack', ...(copyTo ? ['copy'] : [])].map((id) => ({ id, state: 'todo' })) };
   beginStep('measure');
   const onBytes = (n) => (job.done += n);
+  stopper = new AbortController();
+  const { signal } = stopper;
   running = (async () => {
     const name = `autonode-backup-${stamp()}-${new Date().getSeconds().toString().padStart(2, '0')}-${kind === 'manual' ? 'manual' : 'auto'}.tar.gz`;
     const file = path.join(config.paths.backupsDir, name);
     const started = Date.now();
+    let saved = false;
     try {
       // Written down so that, if AutoNode is stopped halfway, the next start knows what to clear away.
       config.update((c) => {
         c.backups.current = { name, kind, copyTo: copyTo || null };
       });
       fs.mkdirSync(config.paths.backupsDir, { recursive: true, mode: 0o700 });
-      const total = await measureExport();
+      const total = await measureExport({ signal });
       await checkSpace(total, copyTo);
+      signal.throwIfAborted();
       beginStep('pack', total);
-      await streamFullExport(fs.createWriteStream(file + '.part', { mode: 0o600 }), { onBytes });
+      await streamFullExport(fs.createWriteStream(file + '.part', { mode: 0o600 }), { onBytes, signal });
       fs.renameSync(file + '.part', file);
+      saved = true;
       const size = fs.statSync(file).size;
       let copied = null;
       if (copyTo) {
@@ -413,7 +422,7 @@ export function runNow({ kind = 'manual' } = {}) {
         copied = path.join(copyTo, name);
         // In pieces, so the dashboard and websites keep answering during a big copy.
         try {
-          await pipeline(fs.createReadStream(file, { highWaterMark: 1024 * 1024 }), counter(onBytes), fs.createWriteStream(copied + '.part', { mode: 0o600 }));
+          await pipeline(fs.createReadStream(file, { highWaterMark: 1024 * 1024 }), counter(onBytes), fs.createWriteStream(copied + '.part', { mode: 0o600 }), { signal });
           fs.renameSync(copied + '.part', copied);
         } catch (err) {
           fs.rmSync(copied + '.part', { force: true });
@@ -443,6 +452,14 @@ export function runNow({ kind = 'manual' } = {}) {
       job.ok = true;
       return { name, size, copied };
     } catch (err) {
+      if (signal.aborted) {
+        // You stopped it: not a failure, and nothing of it stays (also when only the copy was left to do).
+        fs.rmSync(file + '.part', { force: true });
+        if (saved) fs.rmSync(file, { force: true }); // only ever this run's own file
+        Object.assign(job, { ok: false, cancelled: true });
+        if (kind !== 'manual') config.update((c) => (c.backups.lastScheduled = new Date().toISOString())); // not again until tomorrow
+        throw new HttpError(409, 'The backup was cancelled.');
+      }
       if (err.code === 'ENOSPC') err.message = 'The disk filled up while the backup was being saved, so it was stopped. Delete an old backup or free up some space, then try again.';
       for (const s of job.steps) if (s.state === 'active') s.state = 'failed';
       Object.assign(job, { ok: false, error: err.message });
@@ -470,6 +487,15 @@ export function runNow({ kind = 'manual' } = {}) {
 }
 
 export const isBackupRunning = () => !!running;
+
+/** Stop the running backup and remove what it wrote. Resolves once it is gone. */
+export async function cancel() {
+  if (!running) throw new HttpError(409, 'No backup is running any more.');
+  const ending = running;
+  stopper.abort();
+  await ending.catch(() => {});
+  if (job.ok) throw new HttpError(409, 'The backup had just finished, so it was kept.');
+}
 
 /**
  * Called once when the server starts, before any backup can run: a backup that was being made when

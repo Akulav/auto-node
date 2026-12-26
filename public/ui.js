@@ -269,7 +269,7 @@ export function sheet(build, { wide = false, onClose } = {}) {
   return close;
 }
 
-export function confirmSheet({ title, text, ok = 'Continue', danger = false, typeToConfirm }) {
+export function confirmSheet({ title, text, ok = 'Continue', cancel = 'Cancel', danger = false, typeToConfirm }) {
   return new Promise((resolve) => {
     let input;
     sheet(
@@ -291,7 +291,7 @@ export function confirmSheet({ title, text, ok = 'Continue', danger = false, typ
               h('span', {}, 'Type ', h('b', {}, typeToConfirm), ' to confirm'),
               (input = h('input', { class: 'input', autocomplete: 'off', oninput: () => (okBtn.disabled = input.value !== typeToConfirm) })),
             ),
-          h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Cancel'), okBtn),
+          h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => done(false) }, cancel), okBtn),
         );
       },
       { onClose: () => resolve(false) },
