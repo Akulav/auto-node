@@ -2,6 +2,17 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.3.1] - 2026-12-26
+
+### Changed
+
+- Backups are compressed on two processor cores instead of one, so they finish sooner. The files open the same way as before.
+
+### Fixed
+
+- **Updating during a backup** no longer leaves a hidden, half-finished file behind. AutoNode waits for the backup before it updates; if it is restarted some other way, it removes the unfinished file on the next start and says so on the Backups tab. This also clears one left by an older version.
+- The message about changed AutoNode files no longer cuts the first letter off a file name.
+
 ## [2.3.0] - 2026-12-26
 
 ### Added

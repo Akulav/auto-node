@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import * as config from './config.js';
+import { isBackupRunning } from './backup.js';
 import { run, which, HttpError } from './util.js';
 
 // core.fileMode=false: the installer marks bin/autonode.js executable; that must not count as a local edit.
@@ -47,10 +48,11 @@ export async function check() {
 
 /** Pull the new version and restart the service. */
 export async function apply() {
+  if (isBackupRunning()) throw new HttpError(409, 'A backup is being made, and updating now would stop it. Wait for it to finish (Settings → Backups), then update.');
   if (!isGitInstall()) throw new HttpError(400, 'AutoNode was not installed from git, so it cannot update itself. Re-run the installer.');
   const status = await git(['status', '--porcelain', '--untracked-files=no']);
   if (status) {
-    const changed = status.split('\n').map((l) => l.slice(3).trim()).filter(Boolean);
+    const changed = status.split('\n').map((l) => l.trim().replace(/^\S+\s+/, '')).filter(Boolean);
     throw new HttpError(
       409,
       `These AutoNode files were changed on this computer, so the update was stopped to keep your changes safe: ${changed.join(', ')}. ` +
@@ -83,7 +85,7 @@ export function startAutoCheck() {
   if (timer) return;
   timer = setInterval(async () => {
     const c = config.get().selfUpdate;
-    if (!c.auto) return;
+    if (!c.auto || isBackupRunning()) return; // looks again in half an hour
     const last = c.lastCheck ? new Date(c.lastCheck).getTime() : 0;
     if (Date.now() - last < 24 * 3600_000) return;
     try {

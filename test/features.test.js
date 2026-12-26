@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { Writable } from 'node:stream';
+import zlib from 'node:zlib';
+import { Readable, Writable } from 'node:stream';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'autonode-feat-'));
 process.env.AUTONODE_DEV = '1';
@@ -198,6 +199,14 @@ test('disk usage separates code, packages and data', async () => {
   assert.equal(u.total, u.code + u.nodeModules + u.git + u.data + u.snapshots);
 });
 
+test('two-core gzip: pieces in order, opened by any gzip reader', async () => {
+  const data = Buffer.concat(Array.from({ length: 5 }, (_, i) => Buffer.from(`piece ${i} `.repeat(90_000))));
+  const out = [];
+  for await (const c of backup.gzipParallel(Readable.from([data.subarray(0, 10), data.subarray(10, 3_000_000), data.subarray(3_000_000)]))) out.push(c);
+  assert.ok(out.length > 1);
+  assert.ok(zlib.gunzipSync(Buffer.concat(out)).equals(data));
+});
+
 test('scheduled backups: run, include DATA_DIR, prune and validate settings', { skip: !which('tar') && 'tar not installed' }, async () => {
   assert.throws(() => backup.setSchedule({ time: '25:00' }), /03:00/);
   assert.throws(() => backup.setSchedule({ copyTo: 'relative/path' }), /full folder path/);
@@ -207,6 +216,8 @@ test('scheduled backups: run, include DATA_DIR, prune and validate settings', { 
   const making = backup.runNow({ kind: 'scheduled' });
   assert.equal(backup.progress().running, true);
   assert.deepEqual(backup.progress().steps.map((s) => s.id), ['measure', 'pack', 'copy']);
+  const selfupdate = await import('../src/selfupdate.js');
+  await assert.rejects(selfupdate.apply(), /A backup is being made/, 'an update waits for the backup');
   const a = await making;
   const p = backup.progress();
   assert.equal(p.running, false);
@@ -245,6 +256,20 @@ test('scheduled backups: run, include DATA_DIR, prune and validate settings', { 
   await assert.rejects(backup.checkSpace(10 * GB, '', disk(3 * GB)), /needs about 5\.9 GB and 3\.0 GB is free/);
   await backup.checkSpace(10 * GB, '', disk(7 * GB));
   await assert.rejects(backup.checkSpace(10 * GB, extra, disk(7 * GB)), /Not enough free space/, 'the copy is on the same disk');
+
+  // Stopped halfway (AutoNode was updated): the next start removes the unfinished files and says so.
+  const half = 'autonode-backup-2026-01-01-03-00-00-manual.tar.gz';
+  const theirs = path.join(extra, 'autonode-backup-2026-01-01-04-00-00-auto.tar.gz.part'); // another computer's
+  const parts = [path.join(config.paths.backupsDir, `${half}.part`), path.join(extra, `${half}.part`)];
+  for (const f of [...parts, theirs]) fs.writeFileSync(f, 'half');
+  assert.equal(config.get().backups.current, null, 'cleared after a finished backup');
+  config.update((c) => (c.backups.current = { name: half, kind: 'manual', copyTo: extra }));
+  assert.equal(await backup.clearInterrupted(), true);
+  for (const f of parts) assert.ok(!fs.existsSync(f));
+  assert.ok(fs.existsSync(theirs));
+  assert.deepEqual(backup.listStored().map((x) => x.name), [b.name], 'finished backups stay');
+  assert.match(backup.scheduleSettings().lastError, /restarted while the backup was being made/);
+  assert.equal(await backup.clearInterrupted(), false, 'nothing left to do');
 
   // A copy folder that went away: the bar says which step failed.
   fs.rmSync(extra, { recursive: true, force: true });

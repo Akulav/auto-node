@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
@@ -68,6 +69,37 @@ const counter = (onBytes) =>
     },
   });
 
+const gzip = promisify(zlib.gzip);
+const GZIP_PIECE = 1024 * 1024;
+// Two cores at most: websites need the others.
+const GZIP_CORES = Math.min(2, os.cpus().length || 1);
+
+/**
+ * gzip on two cores: the stream is cut into pieces that are compressed side by side and written in
+ * order. A .gz made of several pieces is standard gzip, so tar and every other tool opens it as usual.
+ */
+export async function* gzipParallel(source) {
+  const working = [];
+  let piece = [];
+  let size = 0;
+  const compress = () => {
+    const p = gzip(Buffer.concat(piece, size));
+    p.catch(() => {}); // reported when its turn comes; this keeps an abandoned backup from crashing AutoNode
+    working.push(p);
+    piece = [];
+    size = 0;
+  };
+  for await (const chunk of source) {
+    piece.push(chunk);
+    size += chunk.length;
+    if (size < GZIP_PIECE) continue;
+    compress();
+    if (working.length >= GZIP_CORES) yield await working.shift();
+  }
+  if (size) compress();
+  while (working.length) yield await working.shift();
+}
+
 /** About how many bytes tar will write for the website files (same exclusions as streamFullExport). */
 export async function measureExport() {
   const rustTargets = new Set(allSites().filter((s) => siteKind(s) === 'rust').map((s) => path.join(siteDir(s.name), 'target')));
@@ -110,7 +142,7 @@ export async function streamFullExport(out, { onBytes = () => {} } = {}) {
   let err = '';
   child.stderr.on('data', (d) => (err += d));
   try {
-    await pipeline(child.stdout, counter(onBytes), zlib.createGzip({ chunkSize: 128 * 1024 }), out);
+    await pipeline(child.stdout, counter(onBytes), gzipParallel, out);
     const code = await new Promise((r) => (child.exitCode != null ? r(child.exitCode) : child.on('close', r)));
     if (code > 1) throw new Error(err.trim() || `tar exited with ${code}`);
   } finally {
@@ -364,6 +396,10 @@ export function runNow({ kind = 'manual' } = {}) {
     const file = path.join(config.paths.backupsDir, name);
     const started = Date.now();
     try {
+      // Written down so that, if AutoNode is stopped halfway, the next start knows what to clear away.
+      config.update((c) => {
+        c.backups.current = { name, kind, copyTo: copyTo || null };
+      });
       fs.mkdirSync(config.paths.backupsDir, { recursive: true, mode: 0o700 });
       const total = await measureExport();
       await checkSpace(total, copyTo);
@@ -421,6 +457,11 @@ export function runNow({ kind = 'manual' } = {}) {
       record({ action: 'Backup failed', detail: err.message, ok: false, by: kind === 'manual' ? 'you' : 'schedule' });
       throw err;
     } finally {
+      try {
+        config.update((c) => {
+          c.backups.current = null;
+        });
+      } catch {} // a full disk: the next start clears it
       job.running = false;
       running = null;
     }
@@ -429,6 +470,38 @@ export function runNow({ kind = 'manual' } = {}) {
 }
 
 export const isBackupRunning = () => !!running;
+
+/**
+ * Called once when the server starts, before any backup can run: a backup that was being made when
+ * AutoNode stopped (an update, a restart, a power cut) can't continue, so its half-written file goes
+ * and the Backups tab says what happened. A scheduled one is made again by the scheduler, as it's still due.
+ */
+export async function clearInterrupted() {
+  let names = [];
+  try {
+    names = fs.readdirSync(config.paths.backupsDir).filter((n) => n.endsWith('.part'));
+  } catch {}
+  const drop = (file) => {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (err) {
+      console.error(`[backup] Could not remove ${file}: ${err.message}`);
+    }
+  };
+  for (const n of names) drop(path.join(config.paths.backupsDir, n));
+  const cur = config.get().backups.current;
+  // Only our own file in the copy folder: another computer may be saving its backups there too.
+  if (cur?.copyTo && STORED_RE.test(cur.name)) drop(path.join(cur.copyTo, `${cur.name}.part`));
+  if (!cur && !names.length) return false;
+  const again = cur?.kind === 'scheduled' && config.get().backups.enabled;
+  const why = `AutoNode restarted while the backup was being made, so it was stopped and the unfinished file was removed. ${again ? 'It will be made again shortly.' : 'Press Back Up Now to make a new one.'}`;
+  config.update((c) => {
+    Object.assign(c.backups, { current: null, lastRun: new Date().toISOString(), lastOk: false, lastError: why });
+  });
+  const { record } = await import('./activity.js');
+  record({ action: 'Backup interrupted', detail: why, ok: false, by: 'system' });
+  return true;
+}
 
 let timer = null;
 export function startScheduler() {

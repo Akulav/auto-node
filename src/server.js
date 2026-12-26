@@ -530,6 +530,7 @@ export async function serve() {
   health.start((name) => deploy.jobStatus(name).running);
   visitors.start();
   activity.startRetention(); // keep 30 days
+  await backup.clearInterrupted().catch((err) => console.error('[backup]', err.message));
   backup.startScheduler();
 
   const { port, host } = config.get().dashboard;
