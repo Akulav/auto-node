@@ -2,6 +2,17 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.5.0] - 2026-12-26
+
+### Changed
+
+- **Password-protected websites now show a proper sign-in page** instead of the browser's grey pop-up, in light and dark, with "Keep me signed in for 30 days". Visitors land on the page they opened, and changing the username or password signs everyone out. `curl -u` and other scripts work as before.
+- Password-protected websites tell Cloudflare not to keep copies of their files, so nothing is served to people who haven't signed in.
+
+### Fixed
+
+- WebSocket connections no longer lose the website's own `Authorization` header.
+
 ## [2.4.1] - 2026-12-26
 
 ### Fixed

@@ -190,7 +190,7 @@ Rules the reverse proxy applies before a request reaches the website (`src/traff
 - **`www`**: `off`, `to-apex` (`www.example.com` → `example.com`) or `to-www`. Turning it on with Cloudflare connected creates the DNS record for the other name too (`dns` lists the results).
 - **`redirects`**: up to 100 `{ from, to, code }`; `from` is a path, optionally ending in one `*` (prefix match); `to` is a path or a full `http(s)://` address; `code` is 301 or 302.
 - **`maintenance`**: `{ enabled, message }` (≤ 500 characters): visitors get a "back soon" page (`503`) while you work.
-- **`access`**: `{ enabled, username, password? }` puts the whole website behind HTTP Basic sign-in. The password (≥ 6 characters) is hashed with scrypt; leave it out to keep the current one. The proxy caches verified passwords briefly and locks out repeated failures. The hash is never returned.
+- **`access`**: `{ enabled, username, password? }` puts the whole website behind a sign-in page (see [`/.autonode/login`](#post-autonodelogin)); scripts can use HTTP Basic instead. The password (≥ 6 characters) is hashed with scrypt; leave it out to keep the current one. The proxy caches verified passwords briefly and locks out repeated failures. The hash is never returned.
 
 ## Visitors and disk usage
 
@@ -322,11 +322,18 @@ Everything done through the dashboard and by AutoNode itself (deploys, updates, 
 
 ## Public paths on the proxy
 
-The reverse proxy on ports 80/443 (8080/8443 in dev mode) answers two paths itself, on every domain, before routing to a website.
+The reverse proxy on ports 80/443 (8080/8443 in dev mode) answers these paths itself, on every domain, before routing to a website.
 
 ### GET `/.autonode/reach`
 - **Auth:** Public. **Answer:** `text/plain`, a random token generated at start-up.
 - Used by `GET /api/cloudflare` to prove that a domain reaches this very machine (see [Domains](#domains-and-certificates)). It reveals nothing else.
+
+### POST `/.autonode/login`
+- **Auth:** Public. **Body:** the form of the sign-in page (`username`, `password`, `next`, `keep`), at most 16 KB.
+- **Answer:** `303` to `next` (only ever a path on the same website) with the visitor cookie; `401` with the page again when the username or password is wrong; `429` after 10 wrong tries (5 minutes) or while many sign-ins are being checked. Any other method, or a website without password protection: `303` to `/`.
+- **How:** a visitor who isn't signed in gets the sign-in page (`401`) at whatever address they opened. The cookie (`__Host-autonode_visitor` over HTTPS) is signed, `HttpOnly` and lasts until the browser closes, or 30 days with `keep`. It stops working when the username or password changes. Neither it nor the visitor password reaches the website.
+- **Scripts:** `curl -u name:password` still works; only programs, not browsers, are sent `WWW-Authenticate: Basic`.
+- **Caching:** everything a protected website answers is marked `Cache-Control: private`, so Cloudflare never keeps a copy for people who haven't signed in.
 
 ### POST `/.autonode/deploy/:site`
 - **Auth:** the website's webhook secret, as either `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body>` (a GitHub webhook) or `Authorization: Bearer <secret>` (GitHub Actions, curl). Also answered on the dashboard port.

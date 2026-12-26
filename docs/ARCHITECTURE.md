@@ -50,7 +50,7 @@ The websites themselves are **separate systemd services**, so they keep serving 
 | `src/snapshots.js` | Pre-deploy and manual snapshots (`tar`, no `node_modules` or a Rust site's top-level `target/`); restore runs tar as the site user, keeps locked files |
 | `src/history.js` | Last 2 deploys per site with logs |
 | `src/health.js` | Health-check loop: probe `127.0.0.1:port/path`, restart after N failures, startup grace and cooldown |
-| `src/traffic.js` | www handling, redirects, maintenance page, password protection (scrypt + cache + lockout) |
+| `src/traffic.js` | www handling, redirects, maintenance page, password protection (sign-in page, signed visitor cookie, scrypt + lockout) |
 | `src/visitors.js` | Visitor stats: hourly/daily buckets, daily-salted visitor hashes, bot filter |
 | `src/dashtls.js` | Self-signed certificate for the dashboard; the dashboard port sniffs the first byte to serve HTTP and HTTPS |
 | `src/icons.js` | Finds each website's favicon (files, `index.html` links, then the live site) with byte-level type detection |

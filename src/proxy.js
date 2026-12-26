@@ -89,6 +89,67 @@ export function isTrustedProxy(addr = '') {
   }
 }
 
+/**
+ * May this visitor see a password-protected website? Signed in on the sign-in page (cookie) or, for
+ * scripts, HTTP Basic. Once in, the visitor password and cookie are removed: the website never sees them.
+ */
+async function admit(req, site, ip) {
+  if (!site.access?.enabled) return true;
+  const ok = traffic.hasVisitorSession(site, req.headers.cookie) || (await traffic.checkAccess(site, req.headers.authorization, ip));
+  if (ok !== true) return ok;
+  if (/^Basic\s/i.test(req.headers.authorization || '')) delete req.headers.authorization; // other kinds (Bearer) are the website's own
+  const cookie = traffic.withoutVisitorCookie(req.headers.cookie);
+  if (cookie) req.headers.cookie = cookie;
+  else delete req.headers.cookie;
+  return true;
+}
+
+const LOCKED = 'Too many attempts. Please wait a few minutes and try again.';
+
+function askPassword(req, res, site, locked) {
+  req.resume();
+  const headers = { ...traffic.PUBLIC_PAGE_HEADERS };
+  // Browsers get the sign-in page. Only programs are offered HTTP Basic: in a browser that header opens the grey pop-up.
+  const browser = /^Mozilla\//.test(req.headers['user-agent'] || '') || String(req.headers.accept || '').includes('text/html');
+  if (!browser && !locked) headers['WWW-Authenticate'] = 'Basic realm="Private website", charset="UTF-8"';
+  res.writeHead(locked ? 429 : 401, headers);
+  res.end(traffic.loginPage(site, { next: req.method === 'GET' ? req.url : '/', error: locked ? LOCKED : '' }));
+}
+
+/** The small sign-in form, or null when it is too big, too slow or cut off. */
+async function readForm(req) {
+  const timer = setTimeout(() => req.destroy(), 15_000);
+  try {
+    let body = '';
+    for await (const c of req.setEncoding('utf8')) if ((body += c).length > 16_384) return null;
+    return new URLSearchParams(body);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function signIn(req, res, site, ip, secure) {
+  const go = (to, headers = {}) => {
+    res.writeHead(303, { Location: to, 'Cache-Control': 'no-store', ...headers });
+    res.end();
+  };
+  if (req.method !== 'POST' || !site.access?.enabled) {
+    req.resume();
+    return go('/'); // shows the sign-in page when it is needed
+  }
+  const form = await readForm(req);
+  if (!form) return page(res, 400, 'Sign-in failed', 'Please go back and try again.');
+  const username = (form.get('username') || '').trim();
+  const next = form.get('next');
+  const keep = form.has('keep');
+  const ok = await traffic.checkPassword(site, username, form.get('password') || '', ip);
+  if (ok === true) return go(traffic.safeNext(next), { 'Set-Cookie': traffic.visitorCookie(site, { secure, keep }) });
+  res.writeHead(ok === 'locked' ? 429 : 401, traffic.PUBLIC_PAGE_HEADERS);
+  res.end(traffic.loginPage(site, { next, username, keep, error: ok === 'locked' ? LOCKED : 'Wrong username or password. Please try again.' }));
+}
+
 export function forwardHeaders(req, secure) {
   const h = {};
   const hop = hopHeaders(req.headers);
@@ -151,6 +212,8 @@ function handle(secure) {
       res.writeHead(503, traffic.PUBLIC_PAGE_HEADERS);
       return res.end(traffic.maintenancePage(site));
     }
+    if (req.url.split('?')[0] === traffic.LOGIN_PATH) return signIn(req, res, site, ip, viaHttps);
+    const isPrivate = !!site.access?.enabled;
     const forward = () => {
       let pathname = '/';
       let search = '';
@@ -161,7 +224,7 @@ function handle(secure) {
       } catch {}
       const redirect = traffic.matchRedirect(site, pathname, search);
       if (redirect) {
-        res.writeHead(redirect.code, { Location: redirect.location });
+        res.writeHead(redirect.code, { Location: redirect.location, ...(isPrivate && { 'Cache-Control': 'private' }) });
         return res.end();
       }
       // Requests without a body can be sent again if a kept-alive connection turned out to be closed.
@@ -172,6 +235,7 @@ function handle(secure) {
         const up = http.request({ host: '127.0.0.1', port: site.port, method: req.method, path: req.url, headers, agent }, (upRes) => {
           const out = { ...upRes.headers };
           for (const k of hopHeaders(upRes.headers)) if (k !== 'transfer-encoding') delete out[k];
+          if (isPrivate) traffic.privateCaching(out);
           res.writeHead(upRes.statusCode || 502, out);
           upRes.on('data', (c) => (bytes += c.length));
           upRes.pipe(res);
@@ -197,20 +261,9 @@ function handle(secure) {
       };
       send(0);
     };
-    if (!site.access?.enabled) return forward();
-    // Password protection (HTTP Basic auth; only ever sent over HTTPS when a certificate exists).
-    traffic
-      .checkAccess(site, req.headers.authorization, ip)
-      .then((ok) => {
-        if (ok === true) {
-          delete req.headers.authorization; // the website never sees the visitor password
-          return forward();
-        }
-        req.resume();
-        if (ok === 'locked') return page(res, 429, 'Too many attempts', 'Please wait a few minutes and try again.');
-        res.writeHead(401, { ...traffic.PUBLIC_PAGE_HEADERS, 'WWW-Authenticate': `Basic realm="${String(site.title || site.name).replace(/["\\\r\n]/g, '')}", charset="UTF-8"` });
-        res.end(traffic.publicPage({ title: 'Password required', html: 'This website is password protected.' }));
-      })
+    if (!isPrivate) return forward();
+    admit(req, site, ip)
+      .then((ok) => (ok === true ? forward() : askPassword(req, res, site, ok === 'locked')))
       .catch((err) => {
         console.error('[proxy] access:', err);
         if (!res.headersSent) page(res, 500, 'Something went wrong', 'Please try again.');
@@ -223,11 +276,10 @@ function handleUpgrade(secure) {
     const r = originForm(req.url) ? route(hostOf(req)) : null;
     if (!r || r.redirectHost || r.site.maintenance?.enabled) return socket.destroy();
     const site = r.site;
-    if (site.access?.enabled && (await traffic.checkAccess(site, req.headers.authorization, visitorIp(req)).catch(() => false)) !== true) {
+    if ((await admit(req, site, visitorIp(req)).catch(() => false)) !== true) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       return;
     }
-    delete req.headers.authorization;
     const up = net.connect(site.port, '127.0.0.1', () => {
       const headers = forwardHeaders(req, secure);
       headers.connection = 'Upgrade';
