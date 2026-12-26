@@ -191,12 +191,12 @@ export function register(on, { q }) {
   });
 
   // Backups saved on this computer
-  on('GET', '/api/backups', async () => ({ settings: backup.scheduleSettings(), backups: backup.listStored(), running: backup.isBackupRunning() }));
+  on('GET', '/api/backups', async () => ({ settings: backup.scheduleSettings(), backups: backup.listStored(), running: backup.isBackupRunning(), progress: backup.progress() }));
   on('PATCH', '/api/backups', async (req, res, p, body) => backup.setSchedule(body));
   on('POST', '/api/backups/run', async () => {
     if (backup.isBackupRunning()) throw new HttpError(409, 'A backup is already running.');
     backup.runNow({ kind: 'manual' }).catch(() => {}); // the result is shown on the Backups tab and in Activity
-    return { started: true };
+    return { started: true, id: backup.progress().id };
   });
   on('GET', '/api/backups/:file', async (req, res, p) => {
     const file = backup.storedFile(p.file);

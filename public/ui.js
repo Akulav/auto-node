@@ -393,6 +393,7 @@ const STEP_PACE = { download: 6000, check: 2000, snapshot: 4000, apply: 2000, to
 /**
  * A progress bar for a deploy job (GET /api/sites/:name/deploy): the step it is on, a percentage
  * that moves smoothly between polls, the steps as a checklist and a quiet line of what's happening.
+ * A step with `progress` (0 to 1) moves the bar by exactly that much instead of by time.
  * update(job) with each poll; the bar never goes backwards.
  */
 export function progressBar() {
@@ -419,6 +420,10 @@ export function progressBar() {
     for (const s of job.steps) {
       if (s.state === 'done') done += s.weight;
       else if (s.state === 'active' && job.running) {
+        if (s.progress != null) {
+          done += s.weight * s.progress; // measured, not guessed
+          continue;
+        }
         const t = (job.stepMs || 0) + (Date.now() - got);
         done += s.weight * 0.94 * (1 - Math.exp(-t / (STEP_PACE[s.id] || 10000)));
       }

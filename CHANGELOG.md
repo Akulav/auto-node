@@ -2,6 +2,18 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-26
+
+### Added
+
+- **Backups show a progress bar** (Settings → Backups): how much has been saved out of the total, with the copy to another folder as its own step. It also appears for a scheduled backup that is already running.
+- **Choose how many backups to keep**, from 1 to 30 (Settings → Backups). It was fixed at 2.
+- **Backups check for free space first**: AutoNode estimates how much the backup needs and, if it won't fit, says how much is needed and how much is free instead of filling the disk.
+
+### Fixed
+
+- Copying a big backup to another folder no longer freezes the dashboard and websites, and an interrupted copy no longer looks like a finished one.
+
 ## [2.2.6] - 2026-12-26
 
 ### Removed

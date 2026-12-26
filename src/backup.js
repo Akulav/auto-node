@@ -12,6 +12,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import * as config from './config.js';
@@ -57,8 +59,43 @@ export function exportFilename(withFiles) {
   return `autonode-backup-${stamp()}.${withFiles ? 'tar.gz' : 'json'}`;
 }
 
-/** Stream a .tar.gz containing the manifest and all website files. */
-export async function streamFullExport(out) {
+/** Passes everything through, telling `onBytes` how much went by. */
+const counter = (onBytes) =>
+  new Transform({
+    transform(chunk, enc, cb) {
+      onBytes(chunk.length);
+      cb(null, chunk);
+    },
+  });
+
+/** About how many bytes tar will write for the website files (same exclusions as streamFullExport). */
+export async function measureExport() {
+  const rustTargets = new Set(allSites().filter((s) => siteKind(s) === 'rust').map((s) => path.join(siteDir(s.name), 'target')));
+  let total = 0;
+  const walk = async (dir) => {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+    const files = [];
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.name === 'node_modules' || rustTargets.has(full) || /\.autonode-(upload|tmp)$/.test(e.name)) continue;
+      total += 512; // every entry has a header block
+      if (e.isDirectory()) await walk(full);
+      else if (e.isFile()) files.push(full);
+    }
+    for (let i = 0; i < files.length; i += 16) {
+      const sizes = await Promise.all(files.slice(i, i + 16).map((f) => fs.promises.lstat(f).then((st) => st.size, () => 0)));
+      for (const size of sizes) total += Math.ceil(size / 512) * 512;
+    }
+  };
+  for (const root of [config.paths.sitesDir, config.paths.siteDataRoot]) await walk(root);
+  return total;
+}
+
+/**
+ * Stream a .tar.gz containing the manifest and all website files. Compressed here rather than by tar,
+ * so `onBytes` can follow how much of the files has been read.
+ */
+export async function streamFullExport(out, { onBytes = () => {} } = {}) {
   if (!which('tar')) throw new HttpError(500, 'The "tar" program is missing.');
   const tmp = fs.mkdtempSync(path.join(config.paths.tmpDir, 'export-'));
   fs.writeFileSync(path.join(tmp, JSON_NAME), JSON.stringify(buildManifest(), null, 2), { mode: 0o600 });
@@ -66,14 +103,14 @@ export async function streamFullExport(out) {
   const rustTargets = allSites()
     .filter((s) => siteKind(s) === 'rust')
     .map((s) => `--exclude=sites/${s.name}/target`);
-  const args = ['-czf', '-', '--exclude=node_modules', ...rustTargets, '--exclude=*.autonode-upload', '--exclude=*.autonode-tmp', '-C', tmp, JSON_NAME];
+  const args = ['-cf', '-', '--exclude=node_modules', ...rustTargets, '--exclude=*.autonode-upload', '--exclude=*.autonode-tmp', '-C', tmp, JSON_NAME];
   if (fs.existsSync(config.paths.sitesDir)) args.push('-C', config.paths.dataDir, 'sites');
   if (fs.existsSync(config.paths.siteDataRoot)) args.push('-C', config.paths.dataDir, path.basename(config.paths.siteDataRoot)); // each site's DATA_DIR
   const child = spawn('tar', args, { stdio: ['ignore', 'pipe', 'pipe'] });
   let err = '';
   child.stderr.on('data', (d) => (err += d));
   try {
-    await pipeline(child.stdout, out);
+    await pipeline(child.stdout, counter(onBytes), zlib.createGzip({ chunkSize: 128 * 1024 }), out);
     const code = await new Promise((r) => (child.exitCode != null ? r(child.exitCode) : child.on('close', r)));
     if (code > 1) throw new Error(err.trim() || `tar exited with ${code}`);
   } finally {
@@ -198,13 +235,14 @@ export function listStored() {
     .sort((a, b) => b.at.localeCompare(a.at));
 }
 
-/** At most this many backups are stored, whatever older settings asked for. */
-export const MAX_BACKUPS = 2;
-const keepCount = () => Math.max(1, Math.min(MAX_BACKUPS, Number(config.get().backups.keep) || MAX_BACKUPS));
+/** The most backups that can be kept; the number itself is a setting. */
+export const MAX_BACKUPS = 30;
+const DEFAULT_BACKUPS = 2;
+const keepCount = () => Math.max(1, Math.min(MAX_BACKUPS, Number(config.get().backups.keep) || DEFAULT_BACKUPS));
 
 export function scheduleSettings() {
   const b = config.get().backups;
-  return { enabled: b.enabled, time: b.time, keep: keepCount(), copyTo: b.copyTo, lastRun: b.lastRun, lastOk: b.lastOk, lastError: b.lastError, lastFile: b.lastFile, folder: config.paths.backupsDir };
+  return { enabled: b.enabled, time: b.time, keep: keepCount(), maxKeep: MAX_BACKUPS, copyTo: b.copyTo, lastRun: b.lastRun, lastOk: b.lastOk, lastError: b.lastError, lastFile: b.lastFile, folder: config.paths.backupsDir };
 }
 
 export function setSchedule(patch = {}) {
@@ -242,22 +280,109 @@ export function setSchedule(patch = {}) {
 
 let running = null;
 
+// The backup being made, or the last one since AutoNode started: what the progress bar shows.
+let job = null;
+const STEPS = {
+  measure: ['Checking size and free space', 'Check', 3],
+  pack: ['Saving your websites', 'Save', 97],
+  copy: ['Copying to the other folder', 'Copy', 25],
+};
+
+function beginStep(id, total = null) {
+  for (const s of job.steps) if (s.state === 'active') s.state = 'done';
+  job.steps.find((s) => s.id === id).state = 'active';
+  Object.assign(job, { stepAt: Date.now(), done: 0, total });
+}
+
+const MB = 1048576;
+const sizeText = (n) => (n >= 1024 * MB ? `${(n / (1024 * MB)).toFixed(1)} GB` : `${Math.max(1, Math.round(n / MB))} MB`);
+
+/**
+ * About how big the finished backup will be. Files shrink by about as much as last time; before that
+ * is known, the newest stored backup is the guide, and for a first backup the files' full size.
+ */
+export function estimateSize(total) {
+  const ratio = Number(config.get().backups.lastRatio);
+  if (ratio > 0) return Math.min(total * 1.01, total * ratio * 1.15);
+  const newest = listStored()[0];
+  return newest ? Math.min(total * 1.01, newest.size * 1.25) : total * 1.01;
+}
+
+/** Free space left over after a backup, so websites on the same disk can keep writing. */
+const SPARE = 200 * MB;
+
+/** Refuse a backup that won't fit, before anything is written. */
+export async function checkSpace(total, copyTo, statfs = fs.promises.statfs) {
+  const need = estimateSize(total);
+  const places = [{ dir: config.paths.backupsDir, need, where: 'on this computer' }];
+  // A copy folder that is missing is reported by the copy step: the backup here is still worth making.
+  const copyDev = copyTo && (await fs.promises.stat(copyTo).catch(() => null))?.dev;
+  if (copyDev != null && copyDev === (await fs.promises.stat(config.paths.backupsDir)).dev) places[0].need *= 2; // both on one disk
+  else if (copyDev != null) places.push({ dir: copyTo, need, where: `in the copy folder ${copyTo}` });
+  for (const p of places) {
+    const st = await statfs(p.dir).catch(() => null);
+    if (!st) continue; // some network folders can't tell
+    const free = st.bavail * st.bsize;
+    if (free < p.need + SPARE)
+      throw new HttpError(507, `Not enough free space ${p.where}: this backup needs about ${sizeText(p.need + SPARE)} and ${sizeText(free)} is free. Delete an old backup or free up some space, then try again.`);
+  }
+}
+
+/** Same shape as a deploy's progress, plus the bytes `done` of `total` in the active step. */
+export function progress() {
+  if (!job) return null;
+  const { id, running: on, ok, error, done, total } = job;
+  return {
+    id,
+    running: on,
+    ok,
+    error,
+    done,
+    total,
+    stepMs: Date.now() - job.stepAt,
+    steps: job.steps.map((s) => ({
+      id: s.id,
+      label: STEPS[s.id][0],
+      short: STEPS[s.id][1],
+      weight: STEPS[s.id][2],
+      state: s.state,
+      // Files can grow while they are saved: never past the end.
+      ...(s.state === 'active' && total ? { progress: Math.min(1, done / total) } : {}),
+    })),
+  };
+}
+
 /** Make a full backup into the backups folder (and the extra copy folder), then prune old ones. */
 export function runNow({ kind = 'manual' } = {}) {
   if (running) return running;
+  const copyTo = config.get().backups.copyTo;
+  job = { id: `${Date.now().toString(36)}b`, running: true, ok: null, error: null, steps: ['measure', 'pack', ...(copyTo ? ['copy'] : [])].map((id) => ({ id, state: 'todo' })) };
+  beginStep('measure');
+  const onBytes = (n) => (job.done += n);
   running = (async () => {
     const name = `autonode-backup-${stamp()}-${new Date().getSeconds().toString().padStart(2, '0')}-${kind === 'manual' ? 'manual' : 'auto'}.tar.gz`;
     const file = path.join(config.paths.backupsDir, name);
     const started = Date.now();
     try {
       fs.mkdirSync(config.paths.backupsDir, { recursive: true, mode: 0o700 });
-      await streamFullExport(fs.createWriteStream(file + '.part', { mode: 0o600 }));
+      const total = await measureExport();
+      await checkSpace(total, copyTo);
+      beginStep('pack', total);
+      await streamFullExport(fs.createWriteStream(file + '.part', { mode: 0o600 }), { onBytes });
       fs.renameSync(file + '.part', file);
-      const copyTo = config.get().backups.copyTo;
+      const size = fs.statSync(file).size;
       let copied = null;
       if (copyTo) {
-        fs.copyFileSync(file, path.join(copyTo, name));
+        beginStep('copy', size);
         copied = path.join(copyTo, name);
+        // In pieces, so the dashboard and websites keep answering during a big copy.
+        try {
+          await pipeline(fs.createReadStream(file, { highWaterMark: 1024 * 1024 }), counter(onBytes), fs.createWriteStream(copied + '.part', { mode: 0o600 }));
+          fs.renameSync(copied + '.part', copied);
+        } catch (err) {
+          fs.rmSync(copied + '.part', { force: true });
+          throw err;
+        }
       }
       // Keep only the newest backups, manual and scheduled together.
       const keep = keepCount();
@@ -274,12 +399,17 @@ export function runNow({ kind = 'manual' } = {}) {
         c.backups.lastOk = true;
         c.backups.lastError = null;
         c.backups.lastFile = name;
+        c.backups.lastRatio = size / Math.max(1, total);
       });
-      const size = fs.statSync(file).size;
       const { record } = await import('./activity.js');
       record({ action: kind === 'manual' ? 'Made a backup' : 'Scheduled backup', detail: `${name} (${Math.round(size / 1048576)} MB${copied ? `, copied to ${copyTo}` : ''}, ${Math.round((Date.now() - started) / 1000)} s)`, by: kind === 'manual' ? 'you' : 'schedule' });
+      for (const s of job.steps) s.state = 'done';
+      job.ok = true;
       return { name, size, copied };
     } catch (err) {
+      if (err.code === 'ENOSPC') err.message = 'The disk filled up while the backup was being saved, so it was stopped. Delete an old backup or free up some space, then try again.';
+      for (const s of job.steps) if (s.state === 'active') s.state = 'failed';
+      Object.assign(job, { ok: false, error: err.message });
       fs.rmSync(file + '.part', { force: true });
       config.update((c) => {
         c.backups.lastRun = new Date().toISOString();
@@ -291,6 +421,7 @@ export function runNow({ kind = 'manual' } = {}) {
       record({ action: 'Backup failed', detail: err.message, ok: false, by: kind === 'manual' ? 'you' : 'schedule' });
       throw err;
     } finally {
+      job.running = false;
       running = null;
     }
   })();

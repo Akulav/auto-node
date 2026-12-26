@@ -179,9 +179,61 @@ const SHOWN_BACKUPS = 2;
 
 async function backupsTab() {
   const box = h('div', { class: 'stack', style: 'gap:16px' });
+  let following = false;
   const load = async () => {
     const { settings: s, backups, running } = await api('GET', '/api/backups');
-    let time, copyTo, nowBtn;
+    let time, keep, copyTo, nowBtn;
+    const keepNote = h('span');
+    const allBtn = h('span');
+    const lastRun = h('span');
+    const list = h('div', { class: 'list' });
+    const progressBox = h('div', { style: 'margin-bottom:12px' });
+    progressBox.hidden = true;
+    const paintSaved = (st, items) => {
+      lastRun.textContent = st.lastRun ? (st.lastOk ? `Last one ${fmtAgo(st.lastRun)} ✓` : `Last attempt failed ${fmtAgo(st.lastRun)}: ${st.lastError}`) : 'None made yet.';
+      keepNote.textContent = `Only the ${st.keep === 1 ? 'newest backup is' : `newest ${st.keep} are`} kept (made by you or scheduled), here and in the copy folder; older ones are removed after the next backup.`;
+      append(clear(allBtn), [items.length > SHOWN_BACKUPS && h('button', { class: 'btn sm', onclick: () => sheet((close) => h('div', {}, h('h2', {}, `All backups (${items.length})`), h('div', { class: 'list scroll-y', style: 'margin-top:16px;box-shadow:none' }, items.map(backupRow)), h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: close }, 'Close')))) }, `Show all ${items.length}`)]);
+      append(clear(list), items.length ? items.slice(0, SHOWN_BACKUPS).map(backupRow) : [h('div', { class: 'item muted small' }, 'No backups saved on this computer yet.')]);
+    };
+    /** Show the running backup (`id`: one just started) until it ends, then only refresh the list: the form may be in use. */
+    const follow = (id) => {
+      if (following) return;
+      following = true;
+      const bar = progressBar();
+      append(clear(progressBox), [h('div', { class: 'card pbar-card' }, bar.el)]);
+      nowBtn.disabled = true;
+      nowBtn.textContent = 'Backup running…';
+      const born = Date.now();
+      const end = () => {
+        following = false;
+        bar.stop();
+      };
+      const tick = async () => {
+        if (!progressBox.isConnected && Date.now() - born > 10_000) return end(); // left the page
+        let r;
+        try {
+          r = await api('GET', '/api/backups');
+        } catch {
+          return setTimeout(tick, 2000);
+        }
+        const p = r.progress;
+        if (p && (p.running || p.id === id)) {
+          id = p.id;
+          progressBox.hidden = false;
+          const step = p.steps.find((x) => x.state === 'active');
+          bar.update({ ...p, detail: step?.progress != null ? `${fmtBytes(Math.min(p.done, p.total))} of ${fmtBytes(p.total)}` : '' });
+          if (p.running) return setTimeout(tick, 1000);
+        }
+        end();
+        nowBtn.disabled = false;
+        nowBtn.textContent = 'Back Up Now';
+        paintSaved(r.settings, r.backups);
+        if (!p || p.id !== id) return void (progressBox.hidden = true); // AutoNode restarted meanwhile
+        bar.actions.append(h('button', { class: 'btn sm ghost', onclick: () => (progressBox.hidden = true) }, 'Hide'));
+        if (progressBox.isConnected) toast(p.ok ? 'Backup finished ✓' : `Backup failed: ${p.error}`, p.ok ? '' : 'bad');
+      };
+      tick();
+    };
     const save = async (patch, btn) => {
       const run = async () => {
         await api('PATCH', '/api/backups', patch);
@@ -189,6 +241,16 @@ async function backupsTab() {
       };
       if (btn) await busy(btn, run);
       else await run().catch((err) => toast(err.message, 'bad'));
+    };
+    const saveKeep = async () => {
+      const n = Number(keep.value);
+      if (!Number.isInteger(n) || n < 1 || n > s.maxKeep) return toast(`Keep between 1 and ${s.maxKeep} backups.`, 'bad');
+      await save({ keep: n });
+      await refresh();
+    };
+    const refresh = async () => {
+      const now = await api('GET', '/api/backups').catch(() => null);
+      if (now) paintSaved(now.settings, now.backups);
     };
     const backupRow = (b) =>
       h(
@@ -198,17 +260,18 @@ async function backupsTab() {
         h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 'label' }, new Date(b.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })), h('div', { class: 'small muted' }, `${b.kind === 'manual' ? 'Made by you' : 'Scheduled'} · ${fmtBytes(b.size)}`)),
         h('a', { class: 'btn icon ghost', title: 'Download', href: `/api/backups/${encodeURIComponent(b.name)}` }, icon('download')),
         h('button', { class: 'btn sm', onclick: async (e) => busy(e.currentTarget, async () => showRestore(await api('POST', `/api/backups/${encodeURIComponent(b.name)}/prepare`))) }, 'Restore…'),
-        h('button', { class: 'btn icon ghost', title: 'Delete', style: 'color:var(--bad)', onclick: async () => (await confirmSheet({ title: 'Delete this backup?', text: 'It is removed from this computer (copies in the extra folder stay).', ok: 'Delete', danger: true })) && (await api('DELETE', `/api/backups/${encodeURIComponent(b.name)}`).then(load, (err) => toast(err.message, 'bad'))) }, icon('trash')),
+        h('button', { class: 'btn icon ghost', title: 'Delete', style: 'color:var(--bad)', onclick: async () => (await confirmSheet({ title: 'Delete this backup?', text: 'It is removed from this computer (copies in the extra folder stay).', ok: 'Delete', danger: true })) && (await api('DELETE', `/api/backups/${encodeURIComponent(b.name)}`).then(refresh, (err) => toast(err.message, 'bad'))) }, icon('trash')),
       );
     append(clear(box), [
       h(
         'div',
         { class: 'card pad-lg form' },
-        h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h3', {}, 'Automatic backups'), h('p', { class: 'muted small' }, 'A full backup (settings, website files and data folders) every day. ', s.lastRun ? (s.lastOk ? `Last one ${fmtAgo(s.lastRun)} ✓` : `Last attempt failed ${fmtAgo(s.lastRun)}: ${s.lastError}`) : 'None made yet.')), toggle(s.enabled, (v) => save({ enabled: v }), 'Automatic backups')),
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h3', {}, 'Automatic backups'), h('p', { class: 'muted small' }, 'A full backup (settings, website files and data folders) every day. ', lastRun)), toggle(s.enabled, (v) => save({ enabled: v }), 'Automatic backups')),
         h(
           'div',
           { class: 'form-grid' },
           h('label', { class: 'field' }, 'Time of day', (time = h('input', { class: 'input', type: 'time', value: s.time, onchange: () => save({ time: time.value }) }))),
+          h('label', { class: 'field' }, 'Backups to keep', (keep = h('input', { class: 'input', type: 'number', min: 1, max: s.maxKeep, step: 1, required: true, value: s.keep, onchange: saveKeep }))),
         ),
         h(
           'label',
@@ -216,7 +279,7 @@ async function backupsTab() {
           h('span', {}, 'Also copy to ', h('span', { class: 'hint' }, '(optional — another disk or a network share)')),
           h('div', { class: 'input-row' }, (copyTo = h('input', { class: 'input mono', value: s.copyTo || '', placeholder: '/mnt/backup-disk/autonode' })), h('button', { class: 'btn sm', onclick: (e) => save({ copyTo: copyTo.value }, e.currentTarget) }, 'Save')),
         ),
-        h('p', { class: 'small muted' }, 'Stored in ', h('code', {}, s.folder), `. Only the last ${s.keep} backups are kept (made by you or scheduled), here and in the copy folder. Backups contain keys and tokens: keep the copy folder private.`),
+        h('p', { class: 'small muted' }, 'Stored in ', h('code', {}, s.folder), '. ', keepNote, ' Backups contain keys and tokens: keep the copy folder private.'),
       ),
       h(
         'div',
@@ -228,26 +291,27 @@ async function backupsTab() {
           h(
             'div',
             { class: 'row' },
-            backups.length > SHOWN_BACKUPS && h('button', { class: 'btn sm', onclick: () => sheet((close) => h('div', {}, h('h2', {}, `All backups (${backups.length})`), h('div', { class: 'list scroll-y', style: 'margin-top:16px;box-shadow:none' }, backups.map(backupRow)), h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: close }, 'Close')))) }, `Show all ${backups.length}`),
+            allBtn,
             (nowBtn = h(
               'button',
               {
                 class: 'btn sm primary',
-                disabled: running,
-                onclick: async () =>
-                  busy(nowBtn, async () => {
-                    await api('POST', '/api/backups/run');
-                    toast('Backing up… this can take a minute.');
-                    setTimeout(() => load().catch(() => {}), 4000);
-                  }),
+                onclick: async () => {
+                  let id;
+                  await busy(nowBtn, async () => ({ id } = await api('POST', '/api/backups/run')));
+                  if (id) follow(id);
+                },
               },
-              running ? 'Backup running…' : 'Back Up Now',
+              'Back Up Now',
             )),
           ),
         ),
-        h('div', { class: 'list' }, backups.length ? backups.slice(0, SHOWN_BACKUPS).map(backupRow) : h('div', { class: 'item muted small' }, 'No backups saved on this computer yet.')),
+        progressBox,
+        list,
       ),
     ]);
+    paintSaved(s, backups);
+    if (running) follow();
   };
   await load().catch((err) => append(clear(box), [notice('bad', err.message)]));
   return box;

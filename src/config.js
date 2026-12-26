@@ -50,7 +50,7 @@ function defaults() {
   return {
     version: 1,
     dashboard: { port: DEV ? 7070 : 7070, host: '0.0.0.0', allowPublic: false, https: false },
-    backups: { enabled: false, time: '03:00', keep: 2, copyTo: '', lastRun: null, lastOk: null, lastError: null, lastFile: null },
+    backups: { enabled: false, time: '03:00', keep: 2, copyTo: '', lastRun: null, lastOk: null, lastError: null, lastFile: null, lastRatio: null },
     snapshots: { keep: 2 },
     proxy: { httpPort: DEV ? 8080 : 80, httpsPort: DEV ? 8443 : 443, redirectHttps: true },
     auth: { hash: null, salt: null, setupCode: crypto.randomBytes(4).toString('hex').toUpperCase() },

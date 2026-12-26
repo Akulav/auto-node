@@ -291,16 +291,18 @@ Backups kept on this machine, with an optional copy to another disk.
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
-| GET | `/api/backups` | | `{ settings: { enabled, time, keep, copyTo, … }, backups: [{ file, size, at }], running }` |
+| GET | `/api/backups` | | `{ settings: { enabled, time, keep, copyTo, … }, backups: [{ name, size, at, kind }], running, progress }` |
 | PATCH | `/api/backups` | `{ enabled?, time?: "03:00", keep?, copyTo? }` | the settings |
-| POST | `/api/backups/run` | | `{ started }` |
+| POST | `/api/backups/run` | | `{ started, id }` |
 | GET | `/api/backups/:file` | | the stored `.tar.gz` |
 | DELETE | `/api/backups/:file` | | `{ ok }` |
 | POST | `/api/backups/:file/prepare` | | `{ token, summary }` for `POST /api/backup/restore` |
 | GET | `/api/cleanup` | | `{ groups: [{ id, count, size }], count, size, usage }` |
 | POST | `/api/cleanup` | | `{ removed, freed, failed }` |
 
-- `time` is `HH:MM`; `keep` is 1–2; `copyTo` must be an existing absolute folder outside the website folders (a website could read backups inside its own folder). `run` starts a full backup in the background (`409` if one is running); the result shows on the Backups tab and in the activity log. `:file` must be the name of a stored backup.
+- `time` is `HH:MM`; `keep` is 1 to 30 (default 2); `copyTo` must be an existing absolute folder outside the website folders (a website could read backups inside its own folder). `run` starts a full backup in the background (`409` if one is running); the result shows on the Backups tab and in the activity log. `:file` must be the name of a stored backup.
+- **`progress`** is the running backup, or the last one since AutoNode started (`null` if none): `{ id, running, ok, error, stepMs, done, total, steps: [{ id, label, short, weight, state, progress? }] }`. The steps are `measure`, `pack` and, with a copy folder, `copy`; `done` and `total` are bytes of the active step, and its `progress` runs from 0 to 1. The size is measured first, so the bar shows real progress.
+- **Space check**: before writing anything, the files are measured and the backup's size estimated (from how much the last one shrank). If that plus 200 MB doesn't fit on this disk, or on the copy folder's, the backup stops with a message saying how much is needed and how much is free.
 - **`prepare`** stages a *copy* of a stored backup (restoring consumes the file it is given), so restoring from the list works like restoring an upload.
 - **Cleanup** finds leftovers from interrupted backups, snapshots, restores and uploads and removes them (`409` while a backup runs). The removal is logged.
 

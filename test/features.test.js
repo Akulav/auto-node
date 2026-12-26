@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { Writable } from 'node:stream';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'autonode-feat-'));
 process.env.AUTONODE_DEV = '1';
@@ -203,7 +204,20 @@ test('scheduled backups: run, include DATA_DIR, prune and validate settings', { 
   assert.throws(() => backup.setSchedule({ copyTo: sites.siteDir('shop') }), /inside a website folder/);
   const extra = fs.mkdtempSync(path.join(tmp, 'nas-'));
   backup.setSchedule({ enabled: true, keep: 1, copyTo: extra });
-  const a = await backup.runNow({ kind: 'scheduled' });
+  const making = backup.runNow({ kind: 'scheduled' });
+  assert.equal(backup.progress().running, true);
+  assert.deepEqual(backup.progress().steps.map((s) => s.id), ['measure', 'pack', 'copy']);
+  const a = await making;
+  const p = backup.progress();
+  assert.equal(p.running, false);
+  assert.equal(p.ok, true);
+  assert.ok(p.steps.every((s) => s.state === 'done'));
+  assert.ok(!fs.readdirSync(extra).some((n) => n.endsWith('.part')));
+  // The measured size is what the bar counts towards: close to what tar really writes.
+  const expected = await backup.measureExport();
+  let written = 0;
+  await backup.streamFullExport(new Writable({ write: (c, e, cb) => cb() }), { onBytes: (n) => (written += n) });
+  assert.ok(Math.abs(written - expected) < 40_000, `measured ${expected}, tar wrote ${written}`);
   await new Promise((r) => setTimeout(r, 1100)); // distinct file names
   const b = await backup.runNow({ kind: 'scheduled' });
   assert.ok(fs.existsSync(path.join(extra, b.name)));
@@ -217,6 +231,27 @@ test('scheduled backups: run, include DATA_DIR, prune and validate settings', { 
   await backup.restore(copy, { startSites: false });
   assert.equal(fs.readFileSync(path.join(sites.siteDataDir('shop'), 'app.db'), 'utf8'), 'y'.repeat(3000));
   assert.throws(() => backup.storedFile('../../etc/passwd'), /Invalid backup/);
+
+  // How many to keep is a setting, within limits.
+  assert.throws(() => backup.setSchedule({ keep: 0 }), /between 1 and 30/);
+  assert.throws(() => backup.setSchedule({ keep: 31 }), /between 1 and 30/);
+  assert.equal(backup.setSchedule({ keep: 5 }).keep, 5);
+
+  // The space check: estimated from how much the last backup shrank, and refused in plain words.
+  const GB = 1024 ** 3;
+  config.update((c) => (c.backups.lastRatio = 0.5));
+  assert.ok(Math.abs(backup.estimateSize(10 * GB) - 5.75 * GB) < 1000);
+  const disk = (free) => async () => ({ bavail: free / 4096, bsize: 4096 });
+  await assert.rejects(backup.checkSpace(10 * GB, '', disk(3 * GB)), /needs about 5\.9 GB and 3\.0 GB is free/);
+  await backup.checkSpace(10 * GB, '', disk(7 * GB));
+  await assert.rejects(backup.checkSpace(10 * GB, extra, disk(7 * GB)), /Not enough free space/, 'the copy is on the same disk');
+
+  // A copy folder that went away: the bar says which step failed.
+  fs.rmSync(extra, { recursive: true, force: true });
+  await assert.rejects(backup.runNow());
+  assert.equal(backup.progress().ok, false);
+  assert.equal(backup.progress().steps.at(-1).state, 'failed');
+  backup.setSchedule({ enabled: false, copyTo: '' });
 });
 
 /* ------------------------------------------------------ cloudflare checks */
