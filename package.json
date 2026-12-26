@@ -1,6 +1,6 @@
 {
   "name": "autonode",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "description": "A beautiful, simple control panel for hosting Node.js websites on your own Linux machine.",
   "type": "module",
   "bin": {

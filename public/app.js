@@ -1202,15 +1202,8 @@ async function siteDomains(site) {
       else toast(`${r.hostname} added ✓`);
     });
   };
-  const suggestBox = h('div', {});
-  const suggest = () => {
-    const names = (cf.zones || []).flatMap((z) => [z.name, `www.${z.name}`, `${site.name}.${z.name}`]).filter((s) => !site.hostnames.includes(s)).slice(0, 6);
-    clear(suggestBox);
-    if (names.length) suggestBox.append(h('div', { class: 'row wrap', style: 'margin-top:12px;gap:6px' }, h('span', { class: 'small muted' }, 'Suggestions:'), names.map((s) => h('button', { class: 'btn sm', type: 'button', onclick: () => (input.value = s) }, s))));
-  };
-  suggest();
-  // Only the suggestions and the address in the DNS help need the internet: the page doesn't wait for them.
-  if (cf.connected ? !cf.zones : !cf.publicIp) api('GET', '/api/cloudflare/check').then((r) => (Object.assign(cf, r), suggest())).catch(() => {});
+  // Only the address in the DNS help needs the internet: the page doesn't wait for it.
+  if (!cf.connected && !cf.publicIp) api('GET', '/api/cloudflare/check').then((r) => Object.assign(cf, r)).catch(() => {});
   const dnsByHand = () =>
     guideSheet(
       'Setting up DNS by hand',
@@ -1233,7 +1226,6 @@ async function siteDomains(site) {
       'div',
       {},
       h('form', { class: 'input-row', style: 'margin-top:12px', onsubmit: add }, input, h('button', { class: 'btn primary' }, 'Add')),
-      suggestBox,
       !cf.connected &&
         h(
           'p',
