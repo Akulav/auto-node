@@ -361,10 +361,11 @@ textarea.input { font-family: var(--mono); font-size: 12px; line-height: 1.5; re
 /* A page's own sections (Settings, a website's tabs): one bar across the page, every button the same width, labels centered. */
 /* Equal shares; a label longer than its share widens only its own button, and a narrow window scrolls sideways. */
 .segmented.page-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); width: 100%; margin: 4px 0 24px; padding: 3px; gap: 3px; overflow-x: auto; scrollbar-width: none; }
-.segmented.page-seg a { text-align: center; padding: 8px 12px; font-size: 13.5px; }
+.segmented.page-seg a { text-align: center; padding: 6px 11px; font-size: 13px; }
 @media (max-width: 760px) {
   /* Too many to share a phone's width: scroll sideways instead. */
   .segmented.page-seg { grid-auto-columns: max-content; overflow-x: auto; scrollbar-width: none; }
+  .segmented.page-seg a { padding: 8px 11px; } /* room for a finger */
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .segmented a.on { background: var(--surface-3); } }
 nav.segmented { align-self: flex-start; }
