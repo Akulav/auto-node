@@ -207,7 +207,7 @@ test('two-core gzip: pieces in order, opened by any gzip reader', async () => {
   assert.ok(zlib.gunzipSync(Buffer.concat(out)).equals(data));
 });
 
-test('scheduled backups: run, include DATA_DIR, prune and validate settings', { skip: !which('tar') && 'tar not installed' }, async () => {
+test('scheduled backups: run, include DATA_DIR, prune and validate settings', { skip: !which('tar') && 'tar not installed' }, async (t) => {
   assert.throws(() => backup.setSchedule({ time: '25:00' }), /03:00/);
   assert.throws(() => backup.setSchedule({ copyTo: 'relative/path' }), /full folder path/);
   assert.throws(() => backup.setSchedule({ copyTo: sites.siteDir('shop') }), /inside a website folder/);
@@ -245,18 +245,25 @@ test('scheduled backups: run, include DATA_DIR, prune and validate settings', { 
 
   // Cancelled: nothing of it stays, finished backups do, and it doesn't count as a failure.
   await assert.rejects(backup.cancel(), /No backup is running/);
-  for (const step of ['measure', 'pack']) {
+  // A slow disk opens the file late: cancelling must wait for that, or the file appears after the clean-up.
+  const realOpen = fs.open;
+  t.after(() => (fs.open = realOpen));
+  for (const [step, slow] of [['measure', false], ['pack', false], ['pack', true], ['copy', true]]) {
+    fs.open = slow ? (file, ...a) => (String(file).endsWith('.part') ? setTimeout(() => realOpen(file, ...a), 60) : realOpen(file, ...a)) : realOpen;
+    await new Promise((r) => setTimeout(r, 1100)); // distinct file names
     const stopped = assert.rejects(backup.runNow({ kind: 'scheduled' }), /was cancelled/);
     while (backup.progress().steps.find((s) => s.state === 'active')?.id !== step) await new Promise((r) => setImmediate(r));
     await backup.cancel();
     await stopped;
     assert.equal(backup.isBackupRunning(), false);
     assert.equal(backup.progress().cancelled, true);
+    await new Promise((r) => setTimeout(r, slow ? 120 : 0));
     assert.deepEqual(fs.readdirSync(config.paths.backupsDir), [b.name]);
     assert.deepEqual(fs.readdirSync(extra), [b.name]);
     assert.equal(backup.scheduleSettings().lastOk, true);
     assert.equal(config.get().backups.current, null);
   }
+  fs.open = realOpen;
 
   // How many to keep is a setting, within limits.
   assert.throws(() => backup.setSchedule({ keep: 0 }), /between 1 and 30/);

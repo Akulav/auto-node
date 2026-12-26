@@ -2,6 +2,12 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.4.1] - 2026-12-26
+
+### Fixed
+
+- Cancelling a backup at the very moment its file was being opened could leave a hidden, unfinished file behind. AutoNode now waits until the file is closed before removing it.
+
 ## [2.4.0] - 2026-12-26
 
 ### Added

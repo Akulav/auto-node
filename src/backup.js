@@ -100,6 +100,14 @@ export async function* gzipParallel(source) {
   while (working.length) yield await working.shift();
 }
 
+/** Stop writing and wait until the file is really closed: one still being opened would appear after it was removed. */
+async function closeFile(stream) {
+  if (!stream || stream.closed) return;
+  const closed = new Promise((r) => stream.once('close', r));
+  stream.destroy();
+  await closed;
+}
+
 /** About how many bytes tar will write for the website files (same exclusions as streamFullExport). */
 export async function measureExport({ signal } = {}) {
   const rustTargets = new Set(allSites().filter((s) => siteKind(s) === 'rust').map((s) => path.join(siteDir(s.name), 'target')));
@@ -402,6 +410,7 @@ export function runNow({ kind = 'manual' } = {}) {
     const file = path.join(config.paths.backupsDir, name);
     const started = Date.now();
     let saved = false;
+    let out = null;
     try {
       // Written down so that, if AutoNode is stopped halfway, the next start knows what to clear away.
       config.update((c) => {
@@ -412,7 +421,8 @@ export function runNow({ kind = 'manual' } = {}) {
       await checkSpace(total, copyTo);
       signal.throwIfAborted();
       beginStep('pack', total);
-      await streamFullExport(fs.createWriteStream(file + '.part', { mode: 0o600 }), { onBytes, signal });
+      out = fs.createWriteStream(file + '.part', { mode: 0o600 });
+      await streamFullExport(out, { onBytes, signal });
       fs.renameSync(file + '.part', file);
       saved = true;
       const size = fs.statSync(file).size;
@@ -421,10 +431,12 @@ export function runNow({ kind = 'manual' } = {}) {
         beginStep('copy', size);
         copied = path.join(copyTo, name);
         // In pieces, so the dashboard and websites keep answering during a big copy.
+        const copy = fs.createWriteStream(copied + '.part', { mode: 0o600 });
         try {
-          await pipeline(fs.createReadStream(file, { highWaterMark: 1024 * 1024 }), counter(onBytes), fs.createWriteStream(copied + '.part', { mode: 0o600 }), { signal });
+          await pipeline(fs.createReadStream(file, { highWaterMark: 1024 * 1024 }), counter(onBytes), copy, { signal });
           fs.renameSync(copied + '.part', copied);
         } catch (err) {
+          await closeFile(copy);
           fs.rmSync(copied + '.part', { force: true });
           throw err;
         }
@@ -452,6 +464,7 @@ export function runNow({ kind = 'manual' } = {}) {
       job.ok = true;
       return { name, size, copied };
     } catch (err) {
+      await closeFile(out);
       if (signal.aborted) {
         // You stopped it: not a failure, and nothing of it stays (also when only the copy was left to do).
         fs.rmSync(file + '.part', { force: true });
