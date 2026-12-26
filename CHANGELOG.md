@@ -2,6 +2,12 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.1] - 2026-12-27
+
+### Fixed
+
+- Without systemd (and in dev mode), stopping a website could leave its program running and its port taken. Everything the website started is now stopped.
+
 ## [2.6.0] - 2026-12-27
 
 ### Added

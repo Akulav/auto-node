@@ -149,3 +149,19 @@ test('starting a plain website really serves it; a built app answers its own add
   assert.equal(String((await get(port, '/settings/profile')).body), 'the app');
   assert.equal((await get(port, '/missing.js')).status, 404);
 });
+
+test('stopping a website also stops programs its start command left under a shell', async () => {
+  await sites.createSite({ name: 'shell', template: 'empty' });
+  put(sites.siteDir('shell'), { 'web.js': 'require("http").createServer((q, s) => s.end("up")).listen(process.env.PORT)' });
+  await sites.updateSite('shell', { startCommand: 'node web.js && echo done' });
+  await sites.startSite('shell');
+  const { port } = sites.getSite('shell');
+  assert.equal(String((await up(port)).body), 'up');
+  await sites.stopSite('shell');
+  for (let i = 0; ; i++) {
+    const open = await get(port, '/').then(() => true, () => false);
+    if (!open) break;
+    assert.ok(i < 30, 'the program is still running');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+});

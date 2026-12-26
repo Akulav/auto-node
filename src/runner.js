@@ -229,7 +229,8 @@ const child = {
     const launch = () => {
       const dir = path.join(config.paths.sitesDir, site.name);
       const env = { ...(ids ? {} : process.env), ...siteEnv(site), PATH: ids ? siteEnv(site).PATH : process.env.PATH };
-      const proc = spawn(command, { cwd: dir, env, shell: true, windowsHide: true, uid: ids?.uid, gid: ids?.gid });
+      // detached: its own process group, so stopping reaches everything the shell started, not just the shell.
+      const proc = spawn(command, { cwd: dir, env, shell: true, windowsHide: true, detached: process.platform !== 'win32', uid: ids?.uid, gid: ids?.gid });
       entry.proc = proc;
       entry.state = 'running';
       entry.startedAt = Date.now();
@@ -260,7 +261,13 @@ const child = {
       await new Promise((resolve) => {
         p.once('exit', resolve);
         if (process.platform === 'win32') spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true });
-        else p.kill('SIGTERM');
+        else {
+          try {
+            process.kill(-p.pid, 'SIGTERM');
+          } catch {
+            p.kill('SIGTERM');
+          }
+        }
         setTimeout(resolve, 5000);
       });
     }
