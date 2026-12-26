@@ -641,7 +641,7 @@ function siteOverview(site, onLive) {
           'dl',
           { class: 'kv' },
           ...[
-            ['Start command', h('span', { class: 'row', style: 'gap:8px' }, kindPill(site), site.detectedCommand ? h('code', { class: 'ellipsis', title: site.detectedCommand }, site.detectedCommand) : h('span', { class: 'muted' }, 'Not set — see Settings'))],
+            ['Start command', h('span', { class: 'row', style: 'gap:8px' }, kindPill(site), site.kind === 'static' ? h('span', { class: 'muted' }, 'None needed: AutoNode serves your files') : site.detectedCommand ? h('code', { class: 'ellipsis', title: site.detectedCommand }, site.detectedCommand) : h('span', { class: 'muted' }, 'Not set — see Settings'))],
             ['Port', site.port],
             ['Size on disk', fmtBytes(site.size)],
             ['Source', site.git ? h('span', { class: 'row', style: 'gap:6px' }, icon('github'), h('span', { class: 'ellipsis', title: `${site.git.repo} · ${site.git.branch}` }, `${site.git.repo.replace(/^https:\/\/github.com\//, '').replace(/\.git$/, '')} · ${site.git.branch}`)) : 'Uploaded files'],
@@ -1888,8 +1888,9 @@ function meterRow(label, value, total, hint) {
   );
 }
 
-/** "Node.js" or "Rust": what kind of program the website is (from package.json / Cargo.toml). */
+/** "Node.js", "Rust" or "HTML": what kind of website it is (from package.json / Cargo.toml / index.html). */
 function kindPill(site) {
+  if (site.kind === 'static') return h('span', { class: 'pill', title: 'A plain website: HTML, CSS and JavaScript files without a server of its own' }, 'HTML');
   return h('span', { class: 'pill', title: site.kind === 'rust' ? 'Built with cargo from Cargo.toml' : 'Runs with Node.js from package.json' }, site.kind === 'rust' ? 'Rust' : 'Node.js');
 }
 

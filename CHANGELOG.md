@@ -2,6 +2,17 @@
 
 All notable changes to AutoNode are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.0] - 2026-12-27
+
+### Added
+
+- **Plain HTML websites just work.** A project with an `index.html` and no server (what GitHub Pages hosts) is now served by AutoNode directly, with no `package.json` or start command. It works like GitHub Pages: `/about` opens `about.html` and `404.html` is the "not found" page. Hidden files such as `.git` and `.env` are never served.
+
+### Fixed
+
+- Browser scripts named `app.js`, `index.js` or `main.js` are no longer started with Node when they belong to a page.
+- A website with nothing to start now says so, instead of failing with npm errors every few seconds.
+
 ## [2.5.0] - 2026-12-26
 
 ### Changed

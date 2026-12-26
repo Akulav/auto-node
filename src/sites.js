@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import * as config from './config.js';
 import { runner, siteEnv } from './runner.js';
 import * as rust from './rust.js';
+import { staticSite, serveCommand, NODE_ENTRIES } from './static.js';
 import * as firewall from './firewall.js';
 import { siteUser, ensureSiteUser, removeSiteUser, chownToSite, prepareFolders, siteHome } from './siteusers.js';
 import { run, HttpError, SITE_NAME_RE, HOSTNAME_RE, ENV_KEY_RE, normalizeHostname, isLinux } from './util.js';
@@ -90,10 +91,14 @@ export async function fixOwnership(name, target) {
 }
 
 /**
- * What kind of website a folder holds: 'node' (package.json, or nothing to go on)
- * or 'rust' (a Cargo.toml without a package.json).
+ * What kind of website a folder holds: 'rust' (a Cargo.toml without a package.json), 'static' (plain
+ * HTML without a server or start command: AutoNode serves the files) or 'node' (everything else).
  */
-export const siteKind = (site) => rust.kindOf(siteDir(site.name));
+export function siteKind(site) {
+  const dir = siteDir(site.name);
+  if (rust.kindOf(dir) === 'rust') return 'rust';
+  return !site.startCommand?.trim() && staticSite(dir) ? 'static' : 'node';
+}
 
 /**
  * Whether deploys must make sure Rust is installed: a Rust site, or any site whose own
@@ -108,7 +113,9 @@ export const shellWord = (s) => (/^[\w./@+-]+$/.test(s) ? s : `'${String(s).repl
 export function detectStartCommand(site) {
   if (site.startCommand?.trim()) return site.startCommand.trim();
   const dir = siteDir(site.name);
-  if (siteKind(site) === 'rust') return rust.startCommand(dir);
+  if (rust.kindOf(dir) === 'rust') return rust.startCommand(dir);
+  const plain = staticSite(dir);
+  if (plain) return serveCommand(plain);
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
     if (pkg.scripts?.start) return 'npm start';
@@ -116,7 +123,7 @@ export function detectStartCommand(site) {
     // anything else in single quotes so the shell expands nothing in it ($(…), `…`).
     if (typeof pkg.main === 'string' && pkg.main && fs.existsSync(path.join(dir, pkg.main))) return `node ${shellWord(pkg.main)}`;
   } catch {}
-  for (const f of ['server.js', 'index.js', 'app.js', 'main.js', 'server.mjs', 'index.mjs', 'dist/index.js', 'build/index.js']) {
+  for (const f of NODE_ENTRIES) {
     if (fs.existsSync(path.join(dir, f))) return `node ${f}`;
   }
   return 'npm start';
@@ -264,6 +271,9 @@ export async function startSite(name) {
   await ensureDataDir(name);
   const command = detectStartCommand(site);
   if (!command) throw new HttpError(400, "AutoNode couldn't tell from Cargo.toml which program to start. Add a [package] name, or set the Start command in Settings (for example ./target/release/my-app).");
+  // Otherwise npm would fail and be restarted every few seconds.
+  if (command === 'npm start' && !site.startCommand?.trim() && !fs.existsSync(path.join(siteDir(name), 'package.json')))
+    throw new HttpError(400, "AutoNode found nothing to start: there is no index.html, package.json or server.js in this website's folder. Add your files, or set the Start command in Settings.");
   // Otherwise systemd would restart "cargo: not found" every few seconds.
   if (rust.usesCargo(command) && !rust.findCargo())
     throw new HttpError(400, `The start command uses cargo, but Rust isn't installed on this server yet. Press Install & Rebuild on the Overview tab: AutoNode installs Rust, builds the website and starts it.`);
